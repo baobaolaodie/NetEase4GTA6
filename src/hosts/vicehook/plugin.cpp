@@ -12,19 +12,24 @@
 
 #include <atomic>
 #include <math.h>
-#include <mutex>
-#include <queue>
+#include <iterator>
 #include <stdio.h>
 #include <string.h>
 #include <string>
 #include <vector>
 
-#include "natives.h"  // ViceHook SDK (main.h: scriptRegister, keyboardHandlerRegister, drawRect/drawText/drawImage)
-#include "netease_api.h"
 #include "radio_engine.h"
+#include "web_server.h"
+#ifdef NER_OPTIONAL_UI
+#include "main.h"  // SDK types only. No link to ViceHook.dll.
+extern "C" void ner_command(int code);
+extern "C" int ner_selected();
+#else
+#include "natives.h"
+#include "netease_api.h"
 #include "radio_icon.h"
 #include "radio_policy.h"
-#include "web_server.h"
+#endif
 
 namespace {
 
@@ -42,17 +47,49 @@ GetPadFn g_getPad = nullptr;
 constexpr unsigned short kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008;
 constexpr unsigned short kRS = 0x0080, kRB = 0x0200, kA = 0x1000, kB = 0x2000, kX = 0x4000;
 
+#ifdef NER_OPTIONAL_UI
+// Published only after the host schedules our first script frame.
+std::atomic<bool> uiReady{false};
+std::atomic<int> uiLanguage{-1};
+uint32_t (*readState)(uint32_t*) = nullptr;
+decltype(&::scriptWait) scriptWait = nullptr;
+decltype(&::blockGameInput) blockGameInput = nullptr;
+decltype(&::drawRect) drawRect = nullptr;
+decltype(&::drawText) drawText = nullptr;
+decltype(&::drawImage) drawImage = nullptr;
+decltype(&::createTexture) createTexture = nullptr;
+decltype(&::showNotification) showNotification = nullptr;
+decltype(&::nativeInit) nativeInit = nullptr;
+decltype(&::nativeCall) nativeCall = nullptr;
+decltype(&::nativeExists) nativeExists = nullptr;
+#else
 HMODULE g_hModule = nullptr;
+#endif
 std::atomic<bool> g_exiting{false};
 
 // 键盘事件队列（由 ViceHook 键盘回调入队，scriptMain 每帧消费）
 enum KeyEvt { KE_TOGGLE_MENU, KE_UP, KE_DOWN, KE_LEFT, KE_RIGHT, KE_ENTER, KE_BACK, KE_ALT_PLAY, KE_ALT_NEXT, KE_ALT_PREV };
-std::mutex g_keyMu;
-std::queue<KeyEvt> g_keyQueue;
+// A bounded queue, with no heap-owned static objects to destroy during DLL detach.
+SRWLOCK g_keyLock = SRWLOCK_INIT;
+KeyEvt keys[32]{};
+unsigned keyHead = 0, keyCount = 0;
 
 void pushKey(KeyEvt e) {
-    std::lock_guard<std::mutex> lk(g_keyMu);
-    if (g_keyQueue.size() < 32) g_keyQueue.push(e);
+    AcquireSRWLockExclusive(&g_keyLock);
+    if (keyCount < 32) keys[(keyHead + keyCount++) % 32] = e;
+    ReleaseSRWLockExclusive(&g_keyLock);
+}
+
+bool popKey(KeyEvt& ev) {
+    AcquireSRWLockExclusive(&g_keyLock);
+    const bool available = keyCount != 0;
+    if (available) {
+        ev = keys[keyHead];
+        keyHead = (keyHead + 1) % 32;
+        --keyCount;
+    }
+    ReleaseSRWLockExclusive(&g_keyLock);
+    return available;
 }
 
 void onKeyboard(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExtended*/,
@@ -60,9 +97,13 @@ void onKeyboard(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExtende
     if (isUpNow || (wasDownBefore && (isWithAlt || key == VK_F5))) return;
     if (key == VK_F5) { pushKey(KE_TOGGLE_MENU); return; }
     if (isWithAlt) {
+#ifdef NER_OPTIONAL_UI
+        return; // The independent station handles media keys without ViceHook.
+#else
         if (key == 'P') { pushKey(KE_ALT_PLAY); return; }
         if (key == VK_RIGHT) { pushKey(KE_ALT_NEXT); return; }
         if (key == VK_LEFT)  { pushKey(KE_ALT_PREV); return; }
+#endif
     }
     if (key == VK_UP || key == VK_NUMPAD8)    pushKey(KE_UP);
     else if (key == VK_DOWN || key == VK_NUMPAD2)  pushKey(KE_DOWN);
@@ -85,16 +126,27 @@ uint64_t g_previewUntilMs = 0;
 bool g_menuOpen = false;
 int  g_menuSel = 0;
 int  g_plSelIdx = 0;  // 菜单“切换歌单”行当前选中的歌单下标
-constexpr int kMenuRowCount = 19;
-
+#ifdef NER_OPTIONAL_UI
+// Trigger modes, station-name fallback and simulated volume only apply to the legacy ASI.
+constexpr int menuRows[] = {0,1,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+#else
+constexpr int menuRows[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18};
 bool g_inCar = false;
 bool g_wanted = false;
+#endif
+constexpr int kMenuRowCount = int(std::size(menuRows));
 unsigned short g_prevPad = 0;
 int64_t g_lastTrackId = -1;
 bool g_lastPlaying = false;
 
 void showCardMs(uint64_t ms = 6000) { g_showUntilMs = GetTickCount64() + ms; }
-bool mediaHere() { return g_inCar && g_wanted; }
+bool mediaHere() {
+#ifdef NER_OPTIONAL_UI
+    return ner_selected() != 0;
+#else
+    return g_inCar && g_wanted;
+#endif
+}
 
 void openWebBrowser() {
     int port = radio::WebServer::instance().port();
@@ -372,7 +424,7 @@ void drawStandaloneMenu(const radio::Snapshot& snap, const std::vector<radio::Pl
 
     std::string selPlName = pls.empty() ? "正在加载..." : pls[static_cast<size_t>(g_plSelIdx)].name;
 
-    const char* labels[kMenuRowCount] = {
+    const char* labels[] = {
         "打开网页扫码登录 / 选歌控制台",
         "启用车载电台联动",
         "车内自动播放触发方式",
@@ -394,7 +446,7 @@ void drawStandaloneMenu(const radio::Snapshot& snap, const std::vector<radio::Pl
         "跟随车辆收音机音量（实验）",
     };
 
-    char vals[kMenuRowCount][96];
+    char vals[std::size(labels)][96];
     snprintf(vals[0], sizeof vals[0], "127.0.0.1:%d >", snap.activeWebPort);
     snprintf(vals[1], sizeof vals[1], "%s", snap.config.enabled ? "开启" : "关闭");
     snprintf(vals[2], sizeof vals[2], "< %s >", kTriggerNames[snap.config.triggerMode]);
@@ -428,8 +480,9 @@ void drawStandaloneMenu(const radio::Snapshot& snap, const std::vector<radio::Pl
         }
         uint32_t lc = sel ? col(0xFFFFFF, 1.0f) : col(0xDCD8E4, 0.90f);
         uint32_t vc = sel ? col(0xFF9C9C, 1.0f) : col(0x9E98AC, 0.92f);
-        textPx(labels[i], x + 16 * s, ry + 7 * s, 14 * s, lc, 0);
-        textPx(vals[i], x + W - 14 * s, ry + 7 * s, 13.5f * s, vc, 2);
+        const int id = menuRows[i];
+        textPx(labels[id], x + 16 * s, ry + 7 * s, 14 * s, lc, 0);
+        textPx(vals[id], x + W - 14 * s, ry + 7 * s, 13.5f * s, vc, 2);
     }
 
     // 底部实时状态栏
@@ -453,7 +506,7 @@ void handleMenuAction(int sel, int dir, const std::vector<radio::Playlist>& pls)
     radio::Config cfg = eng.getConfig();
     bool cfgChanged = false;
 
-    switch (sel) {
+    switch (menuRows[sel]) {
         case 0:
             if (dir == 0) openWebBrowser();
             break;
@@ -547,6 +600,7 @@ void handleMenuAction(int sel, int dir, const std::vector<radio::Playlist>& pls)
     if (cfgChanged) eng.updateConfig(cfg);
 }
 
+#ifndef NER_OPTIONAL_UI
 // ViceHook 0.32+ sdk/inc/main.h: gameState is safe off the script fiber, which
 // stops running in the pause menu. Only read it here; never call a native.
 using GameState = uint32_t (*)(uint32_t* known);
@@ -752,9 +806,15 @@ bool mediaShortcut(NativeStation& station, uint64_t now) {
     pollRadio(station, cfg, now);
     return mediaHere();
 }
+#endif
 
 void scriptMain() {
     auto& eng = radio::RadioEngine::instance();
+#ifdef NER_OPTIONAL_UI
+    constexpr uint64_t languageId = 0x397CA033246E825Aull; // LOCALIZATION::GET_CURRENT_LANGUAGE
+    uint64_t nextLanguage = 0;
+    uiReady.store(true);
+#else
     eng.setToastCallback([](const char* utf8) { showNotification(utf8); });
     NativeStation station;
     station.init(GetModuleHandleW(L"ViceHook.dll"));
@@ -769,6 +829,7 @@ void scriptMain() {
     char initMsg[160];
     snprintf(initMsg, sizeof initMsg, "网易云车载电台已加载（按 F5 打开菜单，网页控制台 http://127.0.0.1:%d）", port);
     logLine(initMsg);
+#endif
 
     radio::Snapshot snap;
     std::vector<radio::Playlist> pls;
@@ -787,22 +848,25 @@ void scriptMain() {
         if (now >= nextPoll) {
             nextPoll = now + 100;
             snap = eng.getSnapshot();
+#ifdef NER_OPTIONAL_UI
+            if (now >= nextLanguage && nativeInit && nativeCall && nativeExists && nativeExists(languageId)) {
+                nextLanguage = now + 5000;
+                nativeInit(languageId);
+                if (auto p = nativeCall()) uiLanguage.store(int(p[0]));
+            }
+#else
             pollRadio(station, snap.config, now);
             station.updateLabel(snap, mediaHere() && snap.config.triggerMode == radio::TRIG_NATIVE, now);
+#endif
         }
         if (g_menuOpen && now >= nextLists) refreshLists(now);
 
         // 1. 消费键盘队列
-        while (true) {
-            KeyEvt ev{};
-            {
-                std::lock_guard<std::mutex> lk(g_keyMu);
-                if (g_keyQueue.empty()) break;
-                ev = g_keyQueue.front();
-                g_keyQueue.pop();
-            }
+        KeyEvt ev{};
+        while (popKey(ev)) {
             if (ev == KE_TOGGLE_MENU) {
                 toggleMenu(now);
+#ifndef NER_OPTIONAL_UI
             } else if ((ev == KE_ALT_PLAY || ev == KE_ALT_NEXT || ev == KE_ALT_PREV) && !mediaShortcut(station, now)) {
                 continue;
             } else if (ev == KE_ALT_PLAY) {
@@ -814,6 +878,7 @@ void scriptMain() {
             } else if (ev == KE_ALT_PREV) {
                 eng.prev();
                 showCardMs();
+#endif
             } else if (g_menuOpen) {
                 if (ev == KE_UP)    g_menuSel = (g_menuSel - 1 + kMenuRowCount) % kMenuRowCount;
                 if (ev == KE_DOWN)  g_menuSel = (g_menuSel + 1) % kMenuRowCount;
@@ -842,6 +907,17 @@ void scriptMain() {
                 } else if (mediaHere() && snap.config.padMode != radio::PAD_OFF) {
                     if (snap.config.padMode == radio::PAD_RS_DPAD) {
                         if (cur & kRS) {
+#ifdef NER_OPTIONAL_UI
+                            blockGameInput(VH_BLOCK_PAD_NAV);
+                            if (pressed & kUp) ner_command(1);
+                            if (pressed & kRight) ner_command(2);
+                            if (pressed & kLeft) ner_command(3);
+                        }
+                    } else if (snap.config.padMode == radio::PAD_AX) {
+                        if (pressed & kA) ner_command(1);
+                        if (pressed & kX) ner_command(2);
+                    }
+#else
                             if ((pressed & (kUp | kLeft | kRight)) && !mediaShortcut(station, now)) pressed = 0;
                             if (mediaHere()) blockGameInput(VH_BLOCK_PAD_NAV);
                             if (pressed & kUp) { eng.togglePlayPause(); showCardMs(); }
@@ -853,6 +929,7 @@ void scriptMain() {
                         if (pressed & kA) { eng.togglePlayPause(); showCardMs(); }
                         if (pressed & kX) { eng.next(false); showCardMs(); }
                     }
+#endif
                 }
             } else {
                 g_prevPad = 0;
@@ -884,8 +961,42 @@ void scriptMain() {
     }
 }
 
+#ifdef NER_OPTIONAL_UI
+// The game DLL works without the overlay. Resolve public functions only if ViceHook is present.
+int attachUi() {
+    static bool registered = false;
+    if (registered) return 1;
+    const auto vh = GetModuleHandleW(L"ViceHook.dll");
+    if (!vh) return 0;
+    const auto addScript = reinterpret_cast<decltype(&::scriptRegister)>(GetProcAddress(vh, "scriptRegister"));
+    const auto addKeys = reinterpret_cast<decltype(&::keyboardHandlerRegister)>(GetProcAddress(vh, "keyboardHandlerRegister"));
+    readState = reinterpret_cast<decltype(readState)>(GetProcAddress(vh, "gameState"));
+    g_getPad = reinterpret_cast<GetPadFn>(GetProcAddress(vh, "getPadState"));
+#define NER_UI_RESOLVE(fn) fn = reinterpret_cast<decltype(fn)>(GetProcAddress(vh, #fn))
+    NER_UI_RESOLVE(scriptWait); NER_UI_RESOLVE(blockGameInput);
+    NER_UI_RESOLVE(drawRect); NER_UI_RESOLVE(drawText); NER_UI_RESOLVE(drawImage);
+    NER_UI_RESOLVE(createTexture); NER_UI_RESOLVE(showNotification);
+    NER_UI_RESOLVE(nativeInit); NER_UI_RESOLVE(nativeCall); NER_UI_RESOLVE(nativeExists);
+#undef NER_UI_RESOLVE
+    if (!addScript || !addKeys || !scriptWait || !blockGameInput || !drawRect || !drawText ||
+        !drawImage || !createTexture || !showNotification) return 0;
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&scriptMain), &self)) return 0;
+    registered = true;
+    addKeys(onKeyboard);
+    addScript(self, scriptMain);
+    return 1;
+}
+#endif
+
 }  // namespace
 
+#ifdef NER_OPTIONAL_UI
+extern "C" int ner_ui_attach() { return attachUi(); }
+extern "C" int ner_ui_language() { return uiLanguage.load(); }
+extern "C" unsigned ner_ui_state() { return uiReady.load() && readState ? readState(nullptr) : 0; }
+#else
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
@@ -904,3 +1015,4 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     }
     return TRUE;
 }
+#endif

@@ -488,6 +488,11 @@ async function refreshState(){
     if(s.config){
       if(!cfgLoaded){
         cfgLoaded = true;
+        if(s.nativeMixer){
+          for(const id of ["cfgTrigger", "cfgVehicleVolume", "cfgWheelTrack"])
+            document.getElementById(id).closest(".cfg-item").hidden = true;
+          document.querySelector(".brand small").textContent = "原生电台 · 游戏混音输出";
+        }
         document.getElementById('cfgEnabled').value = s.config.enabled ? '1' : '0';
         document.getElementById('cfgTrigger').value = String(s.config.triggerMode);
         document.getElementById('cfgPauseExit').value = s.config.pauseOnExit ? '1' : '0';

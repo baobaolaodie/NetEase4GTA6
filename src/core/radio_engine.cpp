@@ -262,7 +262,7 @@ void restore(EngineState& st) {
 }
 
 EngineState& S() {
-#ifdef NER_VICEHOOK_ASI
+#if defined(NER_VICEHOOK_ASI) || defined(NER_GAME_HOST)
     // Process teardown may bypass stop(). Never destroy joinable threads under the
     // Windows loader lock. Explicit stop before a live unload is still required.
     struct Owner {
@@ -550,6 +550,9 @@ void RadioEngine::loadConfig() {
     auto& st = S();
     std::string txt = readTextFile(wideFromUtf8(st.dataDir + "config.ini"));
     Config c;
+#ifdef NER_GAME_HOST
+    c.cardMode = CARD_OFF; // The native wheel already shows both metadata fields.
+#endif
     bool hasRadioSettings = false;
     std::istringstream iss(txt);
     std::string line;
@@ -589,6 +592,9 @@ void RadioEngine::loadConfig() {
         else if (k == "web_port") { int p = atoi(v.c_str()); if (p >= 1024 && p <= 65000) c.webPort = p; }
         else if (k == "last_playlist_id" && !v.empty()) c.lastPlaylistId = v;
     }
+#ifdef NER_GAME_HOST
+    c.triggerMode = TRIG_NATIVE;
+#endif
     // Old installations defaulted to playing while the receiver was off.
     if (!hasRadioSettings && c.triggerMode == TRIG_RADIO_OFF) c.triggerMode = TRIG_NATIVE;
     {
@@ -1150,6 +1156,9 @@ Config RadioEngine::getConfig() {
 void RadioEngine::updateConfig(const Config& cfg) {
     auto& st = S();
     Config saved = cfg;
+#ifdef NER_GAME_HOST
+    saved.triggerMode = TRIG_NATIVE;
+#endif
     {
         std::lock_guard<std::mutex> lk(st.mu);
         saved.lastPlaylistId = st.config.lastPlaylistId;

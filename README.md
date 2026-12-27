@@ -2,9 +2,21 @@
 
 Windows x64 个人项目。网易云登录、歌单、队列和进度只有一份实现；音频输出在构建时选择，避免外放和 PCM 同时工作。
 
-**尚无游戏原生混音接收端，不是可直接安装的原生电台。** 独立 DLL 提供可拉取的音频，不自行注册游戏槽位。不要把它与兼容 ASI 一起复制进 `mods`。
+**游戏候选版：`out/native/NetEaseRadio.dll`，仅限 Windows x64 游戏 1.0.2.1。** 这是单 DLL，内置电台适配、PNG 的 RGBA 像素、网易云音源和 Web，无外部播放器。仅离线测试通过；不要和旧 ASI、测试探针、其他自定义电台或 `NetEaseRadioSource.dll` 混装。
 
-## 构建与离线测试
+## 原生版本
+
+使用 MSVC x64 工具链和 Rust 1.100.1（x86_64-pc-windows-msvc），从项目根目录运行：
+
+```powershell
+.\build-game.ps1 -ToolchainRoot 'D:\Microsoft Visual Studio\18\Community\SDK\ScopeCppSDK\vc15' -Test
+```
+
+`build/toolchain/bin` 下已有便携 Rust 时优先用它，否则使用 PATH。首次 Cargo 构建需获取锁定的库；缓存就绪可增加 `-Offline`。FFmpeg 仅用于生成测试输入。原生构建不需要 `build.ps1` 的任何输出。
+
+首次测试的备份、部署及回滚见[集中测试清单](docs/first-drive.md)。重新导出图标时，`assets/station.rgba` 应为对应 256×256 PNG 的原始 RGBA8 像素（无文件头）。
+
+## 可选工具与兼容回归
 
 在 x64 MSVC Developer PowerShell 中执行：
 
@@ -34,7 +46,7 @@ Windows x64 个人项目。网易云登录、歌单、队列和进度只有一�
 
 - `src/core`：播控、离台计时、洗牌历史、断点保存和单曲预取。
 - `src/audio`：`pcm_player.cpp` 为拉取式解码；`audio_player.cpp` 为桌面和兼容版的 MFPlay。
-- `src/hosts`：`source`、`desktop`、`vicehook` 三个入口，SDK 只在兼容目标使用。
+- `src/hosts`：`game` 为原生电台，`source` 负责 PCM 和控制接口，`desktop` 为桌面工具；`vicehook` 是独立兼容入口，也可编译为原生版可选界面。
 - `src/netease`、`src/web`：网易云服务和仅限回环地址的 Web 控制台。
 - `tests/unit`、`tests/host`、`tests/offline`：策略与解析、模拟宿主、实际 Windows 解码与 HTTP 集成。
 - [音源接入与验收](docs/integration.md) · [来源说明](NOTICE.md)

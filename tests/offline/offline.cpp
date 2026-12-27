@@ -314,6 +314,7 @@ bool NetEaseApi::downloadToFile(const std::string& url, const std::wstring& dst,
 }
 }  // namespace radio
 
+#ifndef NER_TEST_SOURCE
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const std::string profile = argv[1], scenario = argv[2];
@@ -359,3 +360,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+#endif

@@ -359,6 +359,9 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
             {"statusHint", s.statusHint},
             {"inCar", s.inCar},
             {"gameRadioText", s.gameRadioText},
+#ifdef NER_GAME_HOST
+            {"nativeMixer", true},
+#endif
             {"activeWebPort", s.activeWebPort},
             {"account", {
                 {"loggedIn", s.account.loggedIn},

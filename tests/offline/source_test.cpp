@@ -61,6 +61,14 @@ int wmain(int argc, wchar_t** argv) {
     ner_reception(1,1); expectMute();
     ner_reception(1,0); expectTrack("静音1");
     ner_reception(0,0); expectMute();
+    ner_vehicle(1,0,0,0); ner_command(2); expectMute();
+    ner_vehicle(1,1,0,0); assert(ner_selected()); expectTrack("静音1");
+    ner_command(2); expectTrack("静音2");
+    ner_vehicle(1,1,1,0); assert(!ner_selected()); expectMute();
+    ner_vehicle(1,1,0,0); expectTrack("静音2");
+    ner_vehicle(0,0,0,1); assert(!ner_selected()); expectMute();
+    ner_command(3); ner_vehicle(1,1,0,0); expectTrack("静音2");
+    ner_vehicle(1,0,0,0); expectMute();
     assert(!GetModuleHandleW(L"ViceHook.dll") && !GetModuleHandleW(L"mfplay.dll"));
     WSADATA ws{}; assert(!WSAStartup(MAKEWORD(2,2), &ws));
     SOCKET connections[2];
