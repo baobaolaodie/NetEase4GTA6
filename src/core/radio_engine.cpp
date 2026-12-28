@@ -86,6 +86,7 @@ bool atomicWrite(const std::wstring& path, const std::string& value) {
 
 struct NextAudio {
     uint64_t generation = 0;
+    int64_t owner = 0;
     int64_t song = 0;
     int quality = 0;
     int64_t duration = 0;
@@ -236,7 +237,7 @@ struct Prefetch {
         {
             std::lock_guard<std::mutex> lk(st.mu);
             if (!st.running || gen != st.playGen || !st.autoStart ||
-                st.config.playMode == MODE_SINGLE_LOOP ||
+                st.nextAudio.generation || st.config.playMode == MODE_SINGLE_LOOP ||
                 !st.audioLoaded || st.loading || st.frozen || st.userPaused || st.seekOnResume ||
                 st.queue.size() < 2 || st.queueOwner != st.account.uid || !st.audio.isPlaying()) return;
             if (observed != gen) { observed = gen; checkAt = now + 500; return; }
@@ -256,6 +257,7 @@ struct Prefetch {
                                              st.currentPlaylistId == "fm", 1);
             if (idx < 0) return;
             next.generation = gen;
+            next.owner = st.queueOwner;
             next.song = st.queue[idx].id;
             next.quality = st.config.quality;
             epoch = st.prefetchEpoch;
@@ -392,6 +394,10 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
 
     if (startAudio) {
         st.audio.init(st.cacheDirW, [this](uint64_t item) {
+#ifdef NER_GAME_HOST
+            // The native wheel cannot issue a manual next/previous command.
+            postTask([this, item]() { stepTrack(1, item); });
+#else
             const auto change = S().playGen.load();
             postTask([this, item, change]() {
                 // Manual navigation takes priority over a nearly simultaneous end event.
@@ -403,6 +409,7 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
                 lk.unlock();
                 stepTrack(1, item);
             });
+#endif
         });
         st.audio.setAudible(false);
     }
@@ -445,7 +452,7 @@ void RadioEngine::workerLoop() {
                 attempts < sizeof(retrySeconds) / sizeof(retrySeconds[0]);
             schedule = st.autoStart && st.audioLoaded && !st.userPaused && !st.frozen &&
                 st.config.playMode != MODE_SINGLE_LOOP && st.queue.size() > 1 &&
-                st.playGen != prefetch.attempted;
+                !st.nextAudio.generation && st.playGen != prefetch.attempted;
         }
         std::function<void()> fn;
         {
@@ -567,7 +574,7 @@ void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
         st.audible = audible;
         st.autoStart = audible && automatic;
         if (!audible) {
-            st.nextAudio = {};
+            // Cancel unfinished work, but retain the completed file for this queue.
             ++st.playGen;
             st.loading = false;
             if (st.useAudio) st.audio.setAudible(false);
@@ -805,6 +812,7 @@ void RadioEngine::loadPlaylistSync(const std::string& playlistId, bool autoPlay,
         }
         const bool pausedDuringLoad = st.lastPause == request;
         generation = ++st.playGen;
+        st.nextAudio = {};
         if (st.useAudio) st.audio.pause();
         st.queue = std::move(tracks);
         st.queueOwner = st.account.uid;
@@ -910,8 +918,8 @@ void RadioEngine::startTrackSync(uint64_t gen, int hopCount) {
         st.mediaGen = 0;
         track = st.queue[st.currentIndex];
         quality = st.config.quality;
-        if (st.nextAudio.generation + 1 == gen && st.nextAudio.song == track.id &&
-            st.nextAudio.quality == quality && st.account.uid == st.queueOwner)
+        if (st.nextAudio.generation && st.nextAudio.song == track.id && st.nextAudio.quality == quality &&
+            st.nextAudio.owner == st.queueOwner && st.account.uid == st.queueOwner)
             prepared = std::move(st.nextAudio);
         st.nextAudio = {};
         st.started = true;
@@ -950,13 +958,17 @@ void RadioEngine::startTrackSync(uint64_t gen, int hopCount) {
             urlDurMs = prepared.duration;
         }
     }
-    if (localAudio.empty()) {
+    const auto sourceStart = clockMs();
+    uint64_t urlReady = sourceStart;
+    const bool fetched = localAudio.empty();
+    if (fetched) {
         std::string audioUrl, audioType, err;
         if (!st.api.getSongUrl(track.id, quality, audioUrl, urlDurMs, audioType, err, cancelled)) {
             failed(err);
             return;
         }
         if (cancelled()) return;
+        urlReady = clockMs();
         localAudio = stem + extension(audioType);
         if (!st.api.downloadToFile(audioUrl, localAudio, 80u << 20, cancelled)) {
             failed("音频下载失败，请检查网络");
@@ -982,6 +994,12 @@ void RadioEngine::startTrackSync(uint64_t gen, int hopCount) {
         if (loaded) st.statusHint = "正在播放";
     }
     if (!loaded) { failed("本地音频解码器加载失败"); return; }
+    // Record slow transfers only, after handing the file to the decoder.
+    const auto ready = clockMs();
+    if (fetched && ready - sourceStart >= 250) {
+        log("Audio wait: url=" + std::to_string(urlReady - sourceStart) +
+            "ms download+submit=" + std::to_string(ready - urlReady) + "ms");
+    }
 }
 
 void RadioEngine::play() {
@@ -1068,6 +1086,13 @@ void RadioEngine::stepTrack(int direction, uint64_t endedGeneration) {
         if (st.config.playMode == MODE_SHUFFLE && st.audioLoaded &&
             (endedGeneration || st.audio.isPlaying())) st.order.remember();
         const bool repeat = endedGeneration && st.config.playMode == MODE_SINGLE_LOOP;
+        if (endedGeneration && (repeat || (count == 1 && st.currentPlaylistId != "fm")) &&
+            st.useAudio && st.audio.getPositionMs() > 0 && st.audio.seek(0)) {
+            st.offsetMs = 0;
+            st.seekOnResume = false;
+            st.audio.play();
+            return;
+        }
         int index = repeat ? st.currentIndex : st.order.navigate(st.currentIndex, count,
             st.config.playMode, st.currentPlaylistId == "fm", direction);
         ++st.playlistRequest;

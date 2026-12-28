@@ -257,7 +257,7 @@ fn start_up() -> Result<(), String> { unsafe {
         return Err("another copy is active".into());
     }
     INSTANCE = handle;
-    log("NetEaseRadio native 0.2.0-rc6: waiting for supported game (1.0.2.1)");
+    log("NetEaseRadio native 0.2.0-rc7: waiting for supported game (1.0.2.1)");
     let mut found = None;
     for _ in 0..180 {
         if let Some((base, size)) = find_image() {

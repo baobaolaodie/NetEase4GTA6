@@ -232,6 +232,46 @@ void exercise() {
     checkClockAndShuffle();
 }
 
+// Drive the real decoder at 10 ms per pull. Count missing frames after the
+// first 2 s fixture, not the delay before the initial audio arrives.
+void measureHandoff(bool pause, bool repeat) {
+    using namespace std::chrono;
+    until("fixture not ready", [](const radio::Snapshot& s){ return s.hasTrack && !s.loading; });
+    require(!lookups && !copies, "audio requested before tuning");
+    float block[960];
+    const auto start = steady_clock::now();
+    auto due = start;
+    engine.setReception(true, true);
+    int frames = 0, missing = 0, first = -1;
+    bool frozen = false;
+    while (steady_clock::now() - start < seconds(6)) {
+        const int got = engine.readPcm(block, 480);
+        if (got && first < 0) first = int(duration_cast<milliseconds>(steady_clock::now()-start).count());
+        require(frames <= 96000, "fixture frame count mismatch");
+        if (frames == 96000) {
+            if (got) {
+                require(engine.getSnapshot().currentIndex == (repeat ? 0 : 1), "wrong second track");
+                require(lookups == (repeat ? 1 : 2) && copies == lookups.load(), "redundant audio transfer");
+                printf("handoff pause=%d first=%dms missing=%dframes gap=%.2fms lookups=%d copies=%d\n",
+                    int(pause), first, missing, missing/48.0, lookups.load(), copies.load());
+                return;
+            }
+            missing += 480;
+        }
+        frames += got;
+        if (pause && !frozen && frames >= 86400) {
+            require(copies == 2, "next track was not prefetched");
+            engine.setReception(false, true, true);
+            std::this_thread::sleep_for(milliseconds(130));
+            engine.setReception(true, true);
+            frozen = true; due = steady_clock::now();
+        }
+        due += milliseconds(10);
+        std::this_thread::sleep_until(due);
+    }
+    throw std::runtime_error("handoff timed out");
+}
+
 void checkSession() {
     const auto first = engine.getSnapshot();
     require(first.currentIndex==0 && first.posMs==0, "legacy checkpoint won over configured song");
@@ -325,6 +365,11 @@ int main(int argc, char** argv) {
     failAccountOnce = scenario == "accountRecovery";
     failListOnce = scenario == "listRecovery";
     if (!engine.start(radio::utf8FromWide(root) + profile, true, true)) return 3;
+    if (scenario == "handoff" || scenario == "handoffPause" || scenario == "repeat") {
+        try { measureHandoff(scenario == "handoffPause", scenario == "repeat"); }
+        catch (const std::exception& e) { fprintf(stderr,"%s\n", e.what()); engine.stop(); return 1; }
+        engine.stop(); return 0;
+    }
     std::atomic<bool> done{false};
     std::thread consumer([&] {
         float block[960];

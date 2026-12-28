@@ -648,13 +648,13 @@ bool NetEaseApi::downloadToFile(const std::string& url, const std::wstring& dest
         size_t total = 0;
         bool ok = true;
         while (true) {
-            DWORD avail = 0;
-            if ((cancelled && cancelled()) || !WinHttpQueryDataAvailable(hReq, &avail)) { ok = false; break; }
-            if (!avail) break;
-            DWORD toRead = avail > buf.size() ? static_cast<DWORD>(buf.size()) : avail;
+            // Synchronous WinHTTP already signals EOF with a successful zero-byte read.
             DWORD got = 0;
-            if (!WinHttpReadData(hReq, buf.data(), toRead, &got) || got == 0) { ok = false; break; }
-            if (total + got > maxBytes) { ok = false; break; }
+            if ((cancelled && cancelled()) || !WinHttpReadData(hReq, buf.data(), DWORD(buf.size()), &got)) {
+                ok = false; break;
+            }
+            if (!got) break;
+            if (got > maxBytes - total) { ok = false; break; }
             DWORD wrote = 0;
             if (!WriteFile(hf, buf.data(), got, &wrote, nullptr) || wrote != got) { ok = false; break; }
             total += wrote;

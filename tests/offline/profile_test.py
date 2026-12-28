@@ -12,6 +12,13 @@ mode = "success"
 
 class FakeService(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
+    def do_GET(self):
+        assert self.path == "/bytes"
+        data = bytes(range(256)) * 256 + b"!"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         calls.append(self.path)
@@ -91,6 +98,9 @@ with tempfile.TemporaryDirectory(dir="build") as temp, ThreadingHTTPServer(("127
     cfg.write_text(f"web_port={port}\nvolume=3\ncard_mode=1\npause_on_exit=1\n",encoding="ascii")
     os.environ["NER_OFFLINE_TEST_PORT"]=str(provider.server_port)
     threading.Thread(target=provider.serve_forever, daemon=True).start()
+    consume("transfer")
+    assert (folder/"transfer.bin").read_bytes() == bytes(range(256)) * 256 + b"!"
+    print("PASS: multi-buffer download, final byte and oversized file removal")
     with console("../../out/x64/NetEaseRadioWeb.exe"):
         assert api("api/state")["authState"]=="missing" and not cookie.exists()
         page=api("",raw=True)

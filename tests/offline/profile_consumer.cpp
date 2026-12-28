@@ -2,11 +2,21 @@
 #include <windows.h>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include "radio_engine.h"
 #include "netease_api.h"
 
 int wmain(int argc, wchar_t** argv) {
     assert(argc == 3);
+    if (!wcscmp(argv[2], L"transfer")) {
+        radio::NetEaseApi api;
+        const auto path = std::wstring(argv[1]) + L"\\transfer.bin";
+        const auto url = std::string("http://127.0.0.1:") + std::getenv("NER_OFFLINE_TEST_PORT") + "/bytes";
+        assert(!api.downloadToFile(url, path, 65536));
+        assert(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES);
+        assert(api.downloadToFile(url, path, 65537));
+        return 0;
+    }
     auto& engine = radio::RadioEngine::instance();
     bool ok = engine.start(radio::utf8FromWide(argv[1]), true, true);
     if (!wcscmp(argv[2], L"locked")) { assert(!ok); return 0; }

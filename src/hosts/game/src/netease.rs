@@ -1,6 +1,6 @@
 // Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
 //! Only this module talks to the C++ engine. No desktop capture, mute hacks, or second queue.
-use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
+use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use crate::{game, icon, inject, log, songs};
 use crate::session_clock::{SessionClock, Phase};
 #[cfg(feature = "offline")]
@@ -28,7 +28,8 @@ pub unsafe extern "C" fn test_mix_block(out: *mut [f32; inject::FRAMES * 3]) {
 pub extern "C" fn test_station_policy() -> i32 {
     let mut s = Reception::default();
     // A tunes in. After exit and a switch to another station in B, A still requests audio.
-    let first = !s.sample(0, 1) && !s.sample(1, 2) && !s.sample(2, 3) && s.sample(2, 4);
+    let first = !s.sample(0, 1) && s.delay_ms() == 50 && !s.sample(1, 2) && s.delay_ms() == 10
+        && !s.sample(2, 3) && s.sample(2, 4) && s.delay_ms() == 50;
     let on_foot = s.sample(0, 5);
     let in_b = s.sample(0, 6) && s.sample(0, 7);
     let valid = first && on_foot && in_b && !s.sample(0, 7) && s.sample(0, 8);
@@ -63,6 +64,11 @@ fn clean(bytes: &[u8]) -> String {
 struct Reception { prior: usize, selected_once: bool, hits: u64 }
 
 impl Reception {
+    // Only shorten the confirmation interval for a prospective first tune.
+    fn delay_ms(&self) -> u64 {
+        if !self.selected_once && self.prior != 0 { 10 } else { 50 }
+    }
+
     // Before first selection, background radios must not initiate a download.
     // Afterwards only the game knows which receivers still need this station.
     fn sample(&mut self, selected_car: usize, hits: u64) -> bool {
@@ -92,6 +98,7 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
     let mut previous = (String::new(),String::new());
     let mut last_active = None;
     let mut seen_block = false;
+    let mut first_request = None;
     let mut round = 0u64;
     while !crate::QUIT.load(Ordering::Relaxed) {
         let mut phase = clock.phase();
@@ -125,12 +132,19 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         } else { 0 };
         let was_selected = state.selected_once;
         let active = state.sample(selected_car, inject::HITS.load(Ordering::Relaxed));
-        if !was_selected && state.selected_once { log("first player station selection observed"); }
-        if round % 100 == 0 { crate::automatic::report(); }
         if last_active != Some(active) {
+            if active && !seen_block { first_request = Some(Instant::now()); }
             ner_reception(active as i32, 0);
             last_active = Some(active);
             log(if active { "mixer requesting NetEase" } else { "mixer idle for NetEase" });
+        }
+        if !was_selected && state.selected_once { log("first player station selection observed"); }
+        if round % 100 == 0 { crate::automatic::report(); }
+        if !seen_block && inject::BLOCKS.load(Ordering::Relaxed) > 0 {
+            if let Some(started) = first_request {
+                log(&format!("first decoded PCM block observed after {} ms from latest request", started.elapsed().as_millis()));
+                seen_block = true;
+            }
         }
         if round%4 == 0 && (active || !previous.0.is_empty() || !previous.1.is_empty()) {
             let mut title = [0u8;512]; let mut artist = [0u8;512];
@@ -138,12 +152,9 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
                 (clean(&title),clean(&artist))
             } else { (String::new(),String::new()) };
             if track != previous { songs::set_song(&track.0,&track.1); previous = track; }
-            if !seen_block && inject::BLOCKS.load(Ordering::Relaxed) > 0 {
-                log("first decoded PCM block consumed by game mixer"); seen_block = true;
-            }
         }
         round = round.wrapping_add(1);
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(state.delay_ms()));
     }
     SOURCE.store(false,Ordering::Release);
     Ok(())
