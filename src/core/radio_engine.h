@@ -53,7 +53,6 @@ struct QrCheckResult {
 
 struct Config {
     bool liveRadio = true;
-    bool pauseOnExit = true;
     int playMode = MODE_LIST_LOOP;
     int quality = QUAL_EXHIGH;
     int webPort = 16380;

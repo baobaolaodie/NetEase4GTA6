@@ -18,7 +18,8 @@ const int queueSize = 9;
 std::atomic<int> lookups{0}, copies{0};
 std::atomic<bool> holdPrefetch{false}, prefetchHeld{false}, prefetchCancelled{false};
 std::atomic<bool> brokenSources{false}, earlyTune{false};
-std::atomic<int> playlistReads{0};
+std::atomic<int> playlistReads{0}, accountReads{0};
+bool failAccountOnce = false, failListOnce = false;
 std::atomic<bool> holdNext{false}, held{false}, releaseGate{false};
 std::wstring root;
 radio::RadioEngine& engine = radio::RadioEngine::instance();
@@ -260,7 +261,9 @@ std::wstring wideFromUtf8(const std::string& s) {
 void NetEaseApi::setCookie(const std::string& s) { cookie_ = s; }
 std::string NetEaseApi::getCookie() const {return cookie_;}
 AccountInfo NetEaseApi::getAccount() {
-    AccountInfo acc; acc.loggedIn = cookie_ == "MUSIC_U=fixture"; acc.uid = acc.loggedIn ? 52 : 0; return acc;
+    AccountInfo acc;
+    if (++accountReads == 1 && failAccountOnce) { acc.unavailable = true; return acc; }
+    acc.loggedIn = cookie_ == "MUSIC_U=fixture"; acc.uid = acc.loggedIn ? 52 : 0; return acc;
 }
 bool NetEaseApi::qrCreateKey(std::string&,std::string&) {return false;}
 QrCheckResult NetEaseApi::qrCheck(const std::string&,std::vector<std::string>&){return {};}
@@ -272,7 +275,7 @@ bool NetEaseApi::getPlaylistTracks(const std::string& id,std::string& name, std:
 #ifdef NER_TEST_SOURCE
     root = wideFromUtf8(engine.dataDir());
 #endif
-    ++playlistReads;
+    if (++playlistReads == 1 && failListOnce) { err = "fixture offline"; return false; }
     if (earlyTune && !waitForRelease()) return false;
     if(id == "empty"){name="Blank";return true;}
     if(id != listId){err="unexpected playlist"; return false;}
@@ -319,6 +322,8 @@ int main(int argc, char** argv) {
     root = path;
     root.resize(root.find_last_of(L"\\/") + 1);
     earlyTune = scenario == "early";
+    failAccountOnce = scenario == "accountRecovery";
+    failListOnce = scenario == "listRecovery";
     if (!engine.start(radio::utf8FromWide(root) + profile, true, true)) return 3;
     std::atomic<bool> done{false};
     std::thread consumer([&] {
@@ -331,6 +336,16 @@ int main(int argc, char** argv) {
         }
     });
     try {
+        if (failAccountOnce || failListOnce) {
+            until("missing startup error", [](const radio::Snapshot& s) {
+                return failAccountOnce ? s.authState == "offline" : s.statusHint == "fixture offline";
+            });
+            engine.setReception(true, true);
+            engine.setReception(false, true, true);
+            Sleep(1250);
+            require(accountReads == 1 && playlistReads == int(failListOnce) && !lookups, "retried while frozen");
+            engine.setReception(true, true);
+        }
         if (earlyTune) {
             until("playlist gate missing", [](const radio::Snapshot&){ return held.load(); });
             engine.setReception(true, true);
@@ -339,7 +354,12 @@ int main(int argc, char** argv) {
         until("synthetic playlist not loaded", [](const radio::Snapshot& s){
             return !s.loading && s.currentPlaylistId == listId && s.queueSize == queueSize;
         });
-        if (earlyTune) {
+        if (failAccountOnce || failListOnce) {
+            playing(0);
+            require(accountReads == 1 + int(failAccountOnce) && playlistReads == 1 + int(failListOnce)
+                    && lookups == 1, "repeated successful request on recovery");
+            printf("PASS: %s, no requests while frozen, one audio lookup\n", scenario.c_str());
+        } else if (earlyTune) {
             playing(0);
             require(lookups == 1, "double load on first tune");
             puts("PASS: tuned before playlist arrival");

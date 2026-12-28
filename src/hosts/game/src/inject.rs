@@ -28,7 +28,6 @@ pub(crate) const FRAMES: usize = 256;
 pub(crate) const WP_HEADROOM: usize = 0xec;
 const HEADROOM_MAX: f32 = 24.0;          // dB; anything else read there = not a headroom, leave the block as it is
 
-const SR: f64 = 48000.0;
 /// The hook is in (vtable slot points at us).
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
@@ -55,14 +54,6 @@ pub static SKIPS: AtomicU64 = AtomicU64::new(0);
 pub static SPINS_LOST: AtomicU64 = AtomicU64::new(0);
 pub static GATED: AtomicU64 = AtomicU64::new(0);
 
-/// Diagnostics for "louder for half a second, mid-song" (2026-12-12): more than one wave player of our station in one
-/// mixer tick. Each gets the same block, so the copies add up (in step: +6 dB for two at one level); vi_radio.log had
-/// 0.05-0.43 s of such ticks every minute or two. Logged per episode (a run of such ticks, see take_overlap): its length,
-/// the players' song headroom (different = the carrier's song changing, the same = another radio of the station) and
-/// the game's own peak in each before our block went in. Counted per tick by the tick's builder (close_tick).
-/// The cause (VODKA session 2026-12-13, 10 of 11 episodes, the user heard one as it was logged): the carrier's next song
-/// starts 0.09-0.18 s before the last one stops, and both got our audio. Since then the outgoing one gets silence (MUTE).
-pub static OVERLAP_TICKS: AtomicU64 = AtomicU64::new(0);
 /// The outgoing wave player of a carrier song change: it gets silence instead of our block until it stops. Set by the
 /// tick's builder (close_tick) from the tick before: exactly two wave players of ours with different songs (headroom),
 /// one of them the one that played alone before. Two of the same song (another radio of the station) both keep ours.
@@ -75,30 +66,12 @@ static TICK_N: AtomicU32 = AtomicU32::new(0);   // our wave players in the tick 
 static TICK_AT: AtomicU32 = AtomicU32::new(0);  // that tick
 static TICK_WP: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2]; // its first two: wave player,
 static TICK_H: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];      // headroom (f32 bits),
-static TICK_PK: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];     // the game's own peak (f32 bits)
-struct Episode { len: u32, max_n: u32, muted: u32, wp: [usize; 2], h: [u32; 2], pk: [f32; 2] }
-struct EpCell(UnsafeCell<Episode>); // the builders' only (one per tick, ordered by CLOCK)
-unsafe impl Sync for EpCell {}
-static EPISODE: EpCell = EpCell(UnsafeCell::new(Episode { len: 0, max_n: 0, muted: 0, wp: [0; 2], h: [0; 2], pk: [0.0; 2] }));
-static EP_LOCK: AtomicBool = AtomicBool::new(false); // close_tick: EPISODE and TICK_AT/TICK_N's reset
+static EP_LOCK: AtomicBool = AtomicBool::new(false);
 /// Ticks seen out of order: a builder that found EP_LOCK taken, or a wave player registering after a newer tick's builder
 /// closed its tick (including a tick change during registration). Not expected: if it isn't 0, the counts can be off.
 pub static OUT_OF_ORDER: AtomicU64 = AtomicU64::new(0);
-/// The last finished episode, for the link thread: a seqlock (DONE_SEQ odd while finish() writes, +2 per episode).
-static DONE_SEQ: AtomicU32 = AtomicU32::new(0);
-static DONE_LEN: AtomicU32 = AtomicU32::new(0);
-static DONE_N: AtomicU32 = AtomicU32::new(0);
-static DONE_H: AtomicU64 = AtomicU64::new(0);   // h0 << 32 | h1
-static DONE_PK: AtomicU64 = AtomicU64::new(0);  // pk0 << 32 | pk1
-static DONE_HOW: AtomicU32 = AtomicU32::new(0); // after it: 0 none of ours, 1/2 the first/second played on, 3 another, 4 the same twice
-static DONE_MUTED: AtomicU32 = AtomicU32::new(0); // its ticks with the outgoing one silenced (MUTE_WP)
-static TAKEN: AtomicU32 = AtomicU32::new(0);    // link thread: the last DONE_SEQ logged
 
-#[inline] fn f(bits: &AtomicU32) -> f32 { f32::from_bits(bits.load(Ordering::Relaxed)) }
-
-/// The tick's builder, before its block: count the tick before (TICK_*) into the episode, and finish the episode when
-/// that tick had one wave player of ours or less, or nothing of ours ran since. EP_LOCK: a builder still in here when
-/// the next tick's starts (not expected: the mixer finishes a tick first) makes that one skip, its count goes on.
+// Preserve carrier transition suppression without scanning every sample for diagnostics.
 unsafe fn close_tick(tick: u32) {
     if EP_LOCK.swap(true, Ordering::Acquire) { OUT_OF_ORDER.fetch_add(1, Ordering::Relaxed); return; }
     close_locked(tick);
@@ -108,44 +81,10 @@ unsafe fn close_locked(tick: u32) {
     let at = TICK_AT.swap(tick, Ordering::Relaxed);
     let n = TICK_N.swap(0, Ordering::Relaxed);
     let gap = tick.wrapping_sub(at) > 1;
-    let ep = &mut *EPISODE.0.get();
     let wp = [TICK_WP[0].load(Ordering::Relaxed), TICK_WP[1].load(Ordering::Relaxed)];
     let h = [TICK_H[0].load(Ordering::Relaxed), TICK_H[1].load(Ordering::Relaxed)];
-    // the closed tick's outgoing wave player, if any; then the one for this tick (from the closed tick: it is the one
-    // just before this one unless nothing of ours ran in between)
-    let was = MUTE_WP.load(Ordering::Relaxed);
     MUTE_WP.store(outgoing(n, wp, h, SOLO_WP.load(Ordering::Relaxed), gap), Ordering::Relaxed);
     if gap { SOLO_WP.store(0, Ordering::Relaxed); } else if n == 1 { SOLO_WP.store(wp[0], Ordering::Relaxed); }
-    if n >= 2 {
-        OVERLAP_TICKS.fetch_add(1, Ordering::Relaxed);
-        let pk = [f(&TICK_PK[0]), f(&TICK_PK[1])];
-        if ep.len == 0 {
-            *ep = Episode { len: 0, max_n: n, muted: 0, wp, h, pk };
-        } else {
-            ep.max_n = ep.max_n.max(n);
-            for i in 0..2 { for j in 0..2 { if wp[i] == ep.wp[j] { ep.pk[j] = ep.pk[j].max(pk[i]); } } }
-        }
-        if was != 0 && (wp[0] == was || wp[1] == was) { ep.muted += 1; }
-        ep.len += 1;
-        if gap { finish(ep, 0); }
-    } else if ep.len > 0 {
-        // the tick after the episode (what came later, a gap, does not change who played on in it)
-        let how = if n == 0 { 0 } else if wp[0] == ep.wp[0] { 1 } else if wp[0] == ep.wp[1] { 2 } else { 3 };
-        finish(ep, how);
-    }
-}
-/// Publish the episode: DONE_SEQ is odd while the fields are being written (a seqlock; take_overlap reads again).
-fn finish(ep: &mut Episode, how: u32) {
-    DONE_SEQ.fetch_add(1, Ordering::Relaxed);
-    std::sync::atomic::fence(Ordering::Release);
-    DONE_LEN.store(ep.len, Ordering::Relaxed);
-    DONE_N.store(ep.max_n, Ordering::Relaxed);
-    DONE_H.store((ep.h[0] as u64) << 32 | ep.h[1] as u64, Ordering::Relaxed);
-    DONE_PK.store((ep.pk[0].to_bits() as u64) << 32 | ep.pk[1].to_bits() as u64, Ordering::Relaxed);
-    DONE_HOW.store(if ep.wp[0] == ep.wp[1] { 4 } else { how }, Ordering::Relaxed);
-    DONE_MUTED.store(ep.muted, Ordering::Relaxed);
-    DONE_SEQ.fetch_add(1, Ordering::Release);
-    ep.len = 0;
 }
 
 /// The wave player that gets silence in the next tick, from the tick before it (`gap`: nothing of ours ran in between):
@@ -156,40 +95,6 @@ fn outgoing(n: u32, wp: [usize; 2], hb: [u32; 2], solo: usize, gap: bool) -> usi
     let real = |b: u32| { let h = f32::from_bits(b); h.is_finite() && h.abs() <= HEADROOM_MAX };
     if gap || n != 2 || solo == 0 || wp[0] == wp[1] || hb[0] == hb[1] || !real(hb[0]) || !real(hb[1]) { return 0; }
     if wp[0] == solo { wp[0] } else if wp[1] == solo { wp[1] } else { 0 }
-}
-
-/// Link thread: the overlap episode finished since the last call, as a log line.
-pub fn take_overlap() -> Option<String> {
-    let last = TAKEN.load(Ordering::Relaxed);
-    let (mut seq, mut len, mut n, mut h, mut pk, mut how, mut muted) = (0, 0, 0, 0, 0, 0, 0);
-    let mut read = false;
-    for _ in 0..100 {
-        seq = DONE_SEQ.load(Ordering::Acquire);
-        if seq == last { return None; }
-        if seq & 1 != 0 { std::hint::spin_loop(); continue; }
-        len = DONE_LEN.load(Ordering::Relaxed);
-        n = DONE_N.load(Ordering::Relaxed);
-        h = DONE_H.load(Ordering::Relaxed);
-        pk = DONE_PK.load(Ordering::Relaxed);
-        how = DONE_HOW.load(Ordering::Relaxed);
-        muted = DONE_MUTED.load(Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::Acquire);
-        if DONE_SEQ.load(Ordering::Relaxed) == seq { read = true; break; }
-    }
-    if !read { return None; } // being written all along: the next call
-    TAKEN.store(seq, Ordering::Relaxed);
-    let db = |b: u64| f32::from_bits(b as u32);
-    let (h0, h1, p0, p1) = (db(h >> 32), db(h), db(pk >> 32), db(pk));
-    let what = if h0.to_bits() == h1.to_bits() { "the same song" } else { "different songs" };
-    let after = match how {
-        1 => "the first played on", 2 => "the second played on", 3 => "another one played on",
-        4 => "one wave player twice in a tick", _ => "none of ours after it",
-    };
-    let more = (seq.wrapping_sub(last) / 2).saturating_sub(1); // two steps per episode
-    Some(format!("{n} wave players of the station for {len} ticks ({:.2} s): {what}, headroom {h0:+.2} / {h1:+.2} dB, the game's own peak {p0:.3} / {p1:.3}; {after}{}{}",
-        len as f64 * FRAMES as f64 / SR,
-        if muted > 0 { format!("; the outgoing one got silence in {muted} of them") } else { String::new() },
-        if more > 0 { format!(" ({more} more not shown)") } else { String::new() }))
 }
 
 pub fn installed() -> bool { INSTALLED.load(Ordering::SeqCst) }
@@ -219,7 +124,10 @@ unsafe fn replace(wp: usize) {
     let g = rq(image + G_OUT); if g == 0 { return; }
     let ob = rq(g + OUT_BUFS); if ob == 0 { return; }
     let a = rq(image + G_AUDIO); if a == 0 { return; }
-    let tick = rd(a + AUDIO_TICK);
+    mix_receiver(wp, ob, rd(a + AUDIO_TICK));
+}
+
+unsafe fn mix_receiver(wp: usize, ob: usize, tick: u32) {
     HITS.fetch_add(1, Ordering::Relaxed);
     let cell = BLK.0.get();
     let par = (tick & 1) as usize;
@@ -252,12 +160,6 @@ unsafe fn replace(wp: usize) {
         10f32.powf(h / 20.0)
     } else { 1.0 };
     let ch = (core::ptr::read_unaligned((wp + WP_CHANNELS) as *const u16) as usize).min(8);
-    // diagnostics (OVERLAP_TICKS): this wave player in this tick, and the game's own peak in its first channel
-    let mut pk = 0f32;
-    if let Some(slot) = (0..ch).map(|i| core::ptr::read_unaligned((wp + WP_SLOTS + 2 * i) as *const u16)).find(|&s| s != 0xffff) {
-        let src = (ob + slot as usize * 0x400) as *const f32;
-        for k in 0..FRAMES { pk = pk.max((*src.add(k)).abs()); }
-    }
     // not a wave player that gave up waiting (lost): its builder may not have closed the tick before yet; nor one whose
     // tick a newer tick's builder already closed (counted, see OUT_OF_ORDER)
     let late = !lost && TICK_AT.load(Ordering::Relaxed) != tick;
@@ -266,7 +168,6 @@ unsafe fn replace(wp: usize) {
     if i < 2 {
         TICK_WP[i].store(wp, Ordering::Relaxed);
         TICK_H[i].store(h.to_bits(), Ordering::Relaxed);
-        TICK_PK[i].store(pk.to_bits(), Ordering::Relaxed);
     }
     // A newer builder can close the tick between the check above and these stores. We cannot retract the
     // registration after its reset, but must flag the session even when the builders never held EP_LOCK together.
@@ -281,6 +182,23 @@ unsafe fn replace(wp: usize) {
         let dst = (ob + slot as usize * 0x400) as *mut f32;
         for (k, v) in src.iter().enumerate() { *dst.add(k) = v * hg; }
     }
+}
+
+#[cfg(feature = "offline")]
+#[no_mangle]
+pub unsafe extern "C" fn test_shared_audio() -> i32 {
+    // Two stereo receivers assigned distinct slots in one mixer tick.
+    let mut slots = [0f32; FRAMES * 4];
+    let mut voices = [[0u16; 128]; 2];
+    let before = BLOCKS.load(Ordering::Relaxed);
+    for (i, voice) in voices.iter_mut().enumerate() {
+        voice[WP_CHANNELS / 2] = 2;
+        voice[WP_SLOTS / 2] = (2 * i) as u16;
+        voice[WP_SLOTS / 2 + 1] = (2 * i + 1) as u16;
+        mix_receiver(voice.as_ptr() as usize, slots.as_mut_ptr() as usize, 42);
+    }
+    (BLOCKS.load(Ordering::Relaxed) == before + 1 && slots[0] != 0.0
+        && slots[..FRAMES * 2] == slots[FRAMES * 2..]) as i32
 }
 
 /// Slot 0 of the wave player vtable. rax of the game's function is passed through as it is.

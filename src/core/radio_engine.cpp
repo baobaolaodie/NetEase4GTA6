@@ -129,6 +129,7 @@ struct EngineState {
     uint64_t playlistRequest = 0;
     uint64_t lastPause = 0;
     bool autoStart = false;
+    bool retryStartup = false;
     std::string statusHint = "正在初始化...";
     int activeWebPort = 16380;
     int audioSlot = 0;
@@ -358,6 +359,7 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
         st.inGame = inGame;
         st.audible = false;
         st.autoStart = false;
+        st.retryStartup = false;
         st.authState = "checking";
         st.qrKey.clear();
         ++st.authRevision;
@@ -430,10 +432,17 @@ void RadioEngine::stop() {
 void RadioEngine::workerLoop() {
     auto& st = S();
     Prefetch prefetch;
+    // Only the first, failed game queue can be retried. Never refresh a loaded playlist.
+    constexpr int retrySeconds[] = {1, 3, 9};
+    unsigned attempts = 0;
+    uint64_t retryGen = 0;
     while (true) {
-        bool schedule = false;
+        bool schedule = false, retry = false;
         if (st.useAudio) {
             std::lock_guard<std::mutex> lock(st.mu);
+            if (retryGen != st.playGen) { retryGen = st.playGen; attempts = 0; }
+            retry = st.retryStartup && st.autoStart && !st.userPaused && !st.frozen &&
+                attempts < sizeof(retrySeconds) / sizeof(retrySeconds[0]);
             schedule = st.autoStart && st.audioLoaded && !st.userPaused && !st.frozen &&
                 st.config.playMode != MODE_SINGLE_LOOP && st.queue.size() > 1 &&
                 st.playGen != prefetch.attempted;
@@ -442,7 +451,8 @@ void RadioEngine::workerLoop() {
         {
             std::unique_lock<std::mutex> lk(st.qMu);
             const auto ready = [&] { return !st.running.load() || !st.tasks.empty(); };
-            if (schedule) st.qCv.wait_for(lk, prefetch.delay(st.playGen.load()), ready);
+            if (retry) st.qCv.wait_for(lk, std::chrono::seconds(retrySeconds[attempts]), ready);
+            else if (schedule) st.qCv.wait_for(lk, prefetch.delay(st.playGen.load()), ready);
             else st.qCv.wait(lk, ready);
             if (!st.running.load()) {
                 while (!st.tasks.empty()) st.tasks.pop();
@@ -455,6 +465,22 @@ void RadioEngine::workerLoop() {
         }
         if (fn) {
             try { fn(); } catch (...) {}
+        } else if (retry) {
+            uint64_t revision;
+            std::string playlist;
+            {
+                std::lock_guard<std::mutex> lock(st.mu);
+                if (!st.running || !st.autoStart || st.userPaused || st.frozen || retryGen != st.playGen ||
+                    !st.retryStartup || !st.queue.empty() || st.playlistRequest != 1) continue;
+                st.retryStartup = false;
+                revision = st.authRevision;
+                if (st.account.loggedIn) playlist = st.config.lastPlaylistId;
+            }
+            ++attempts;
+            try {
+                if (playlist.empty()) refreshAccount(revision, 1, true);
+                else loadPlaylistSync(playlist, false, 1);
+            } catch (...) { log("Startup retry failed"); }
         } else {
             try { prefetch.poll(st, clockMs()); }
             catch (...) { /* A failed optimization must not stop playback. */ }
@@ -486,7 +512,6 @@ void RadioEngine::loadConfig() {
         v = trimS(v);
         if (k == "play_mode") c.playMode = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "quality") c.quality = std::clamp(atoi(v.c_str()), 0, 2);
-        else if (k == "pause_on_exit") c.pauseOnExit = (v != "0" && v != "false");
         else if (k == "live_radio") c.liveRadio = (v != "0" && v != "false");
         else if (k == "owner") c.owner = _strtoi64(v.c_str(), nullptr, 10);
         else if (k == "first_track") c.firstTrack = _strtoi64(v.c_str(), nullptr, 10);
@@ -504,7 +529,6 @@ bool RadioEngine::saveConfig(const Config& c) {
     oss << "[netease_radio]\r\n"
         << "play_mode=" << c.playMode << "\r\n"
         << "quality=" << c.quality << "\r\n"
-        << "pause_on_exit=" << (c.pauseOnExit ? 1 : 0) << "\r\n"
         << "live_radio=" << (c.liveRadio ? 1 : 0) << "\r\n"
         << "station_language=" << c.stationLanguage << "\r\n"
         << "owner=" << c.owner << "\r\n"
@@ -669,7 +693,9 @@ void RadioEngine::refreshAccount(uint64_t revision, uint64_t request, bool initi
         std::lock_guard<std::mutex> lock(st.mu);
         if (!st.running || st.authRevision != revision) return;
         if (!acc.loggedIn) {
-            clearSession(st);
+            // Preserve request 1 and its play intent on a temporary startup failure.
+            st.retryStartup = st.inGame && initial && request == 1 && !missing && acc.unavailable;
+            if (!st.retryStartup) clearSession(st);
             st.authState = missing ? "missing" : acc.unavailable ? "offline" : "invalid";
             st.statusHint = missing ? "请先在桌面控制台扫码登录" : acc.unavailable ? "账号验证暂不可用，原登录文件未更改" : "登录已失效，请重新扫码";
             log("Account: " + st.authState);
@@ -761,6 +787,7 @@ void RadioEngine::loadPlaylistSync(const std::string& playlistId, bool autoPlay,
             st.statusHint = "歌单为空，请选择其他歌单";
             return;
         }
+        st.retryStartup = st.inGame && request == 1 && st.queue.empty();
         st.statusHint = err.empty() ? "加载失败，保留原歌单" : err;
         log("loadPlaylist failed (" + playlistId + "): " + st.statusHint);
         return;

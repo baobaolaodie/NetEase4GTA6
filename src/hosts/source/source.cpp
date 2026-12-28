@@ -7,8 +7,6 @@
 namespace {
 std::atomic<bool> active{false};
 bool used = false;
-bool carry = false;
-bool pauseOnExit = true;
 int language = 0;
 
 void copyField(char* out, uint32_t capacity, const std::string& text) {
@@ -27,7 +25,6 @@ int ner_start(const char* dir) {
     try {
         if (!engine.start(dir, true, true)) return 0;
         const auto cfg = engine.getConfig();
-        pauseOnExit = cfg.pauseOnExit;
         language = cfg.stationLanguage == "zh-CN" ? 1 : cfg.stationLanguage == "zh-TW" ? 2 : cfg.stationLanguage == "en" ? 3 : 0;
         active = true;
         return 1;
@@ -40,17 +37,17 @@ int ner_start(const char* dir) {
 
 int ner_station_language() { return language; }
 
-void ner_vehicle(int inCar, int tuned, int frozen, int continuing) {
+void ner_reception(int requested, int frozen) {
     if (!active) return;
-    const bool before = carry;
-    static bool wasFrozen = false;
-    if (!frozen) carry = inCar ? tuned != 0 : carry && !pauseOnExit && continuing;
-    if (carry == before && wasFrozen == (frozen != 0)) return;
-    wasFrozen = frozen != 0;
+    static bool receiving = false, wasFrozen = false;
+    const bool next = requested && !frozen;
+    if (receiving == next && wasFrozen == (frozen != 0)) return;
     try {
-        radio::RadioEngine::instance().setReception(carry && !frozen, true, frozen != 0);
+        radio::RadioEngine::instance().setReception(next, true, frozen != 0);
+        receiving = next;
+        wasFrozen = frozen != 0;
     } catch (...) {
-        carry = false;
+        receiving = false;
         wasFrozen = true;
         radio::RadioEngine::instance().setReception(false, false, true);
     }

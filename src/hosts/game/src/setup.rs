@@ -227,7 +227,8 @@ pub unsafe fn test_registry() -> bool {
         && station_at(r,22) == new && publish_station(r,new).is_err() && wheel_count(r) == 23;
     let preserved = (0..141).all(|i| old[i] == station_at(r,if i == 22 {141} else {i}));
     let unchanged = entries == saved && assets == saved_assets;
+    let filtered = crate::automatic::check(new, old[4]);
     CLONE.store(0,Ordering::Release); TEMPLATE_AT.store(0,Ordering::Release);
     windows_sys::Win32::System::Memory::VirtualFree(new as *mut _,0,windows_sys::Win32::System::Memory::MEM_RELEASE);
-    unique && preserved && unchanged
+    unique && preserved && unchanged && filtered
 }

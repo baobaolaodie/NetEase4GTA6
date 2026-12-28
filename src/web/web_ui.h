@@ -14,7 +14,6 @@ inline constexpr const char* kWebUiHtml = R"HTML(<!DOCTYPE html>
 <label>播放顺序<select id="playMode"><option value="0">列表循环</option><option value="1">整轮洗牌</option><option value="2">单曲循环</option></select></label>
 <label>音质<select id="quality"><option value="0">标准</option><option value="1">极高</option><option value="2">无损</option></select></label>
 <label>切走或关台后<select id="liveRadio"><option value="1">继续计时</option><option value="0">冻结进度</option></select></label>
-<label>下车后<select id="pauseOnExit"><option value="1">停止收听</option><option value="0">允许原车继续播放</option></select></label>
 <label>轮盘站名语言<select id="stationLanguage"><option value="auto">跟随 Windows 系统语言</option><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option></select></label>
 <button class="primary" id="save" disabled>保存设置</button></form></section>
 <section><h2>我的歌单</h2><div class="list" id="lists">请先登录</div></section></div>
@@ -56,7 +55,7 @@ async function refresh(){
  const token=++revision;try{const s=await api("state");if(token!==revision)return;
  if(!loaded){
    for(const k of ["playMode","quality","stationLanguage"])$(k).value=String(s.config[k]);
-   for(const k of ["pauseOnExit","liveRadio"])$(k).value=s.config[k]?"1":"0";
+   $("liveRadio").value=s.config.liveRadio?"1":"0";
    loaded=true;$("save").disabled=false;
  }
  const ready=s.authState==="ready";const who=ready?s.account.nickname:"";
@@ -82,7 +81,7 @@ async function refresh(){
 }
 $("renew").onclick=startQr;$("retry").onclick=async()=>{cancelQr();await api("account/refresh",{});auth="";await refresh();};
 $("logout").onclick=async()=>{if(!confirm("退出登录并删除本地登录凭据？"))return;cancelQr();if(!(await api("logout",{})).ok)hint("无法删除本地凭据");await refresh();};
-$("options").onsubmit=async e=>{e.preventDefault();const saved=await api("config",{playMode:+$("playMode").value,quality:+$("quality").value,stationLanguage:$("stationLanguage").value,pauseOnExit:$("pauseOnExit").value==="1",liveRadio:$("liveRadio").value==="1"});hint(saved.ok?"设置已保存，可以关闭控制台":"保存失败");};
+$("options").onsubmit=async e=>{e.preventDefault();const saved=await api("config",{playMode:+$("playMode").value,quality:+$("quality").value,stationLanguage:$("stationLanguage").value,liveRadio:$("liveRadio").value==="1"});hint(saved.ok?"设置已保存，可以关闭控制台":"保存失败");};
 $("randomStart").onclick=async()=>{if(await persist("track/random",{}))hint("已恢复随机开局");};
 $("back").onclick=()=>{searching=false;queueKey="";refresh();};
 $("search").onsubmit=async e=>{e.preventDefault();const q=$("query").value.trim();if(!q||auth!=="ready")return;searching=true;const owner=account;try{const r=await api("search?q="+encodeURIComponent(q));if(!searching||owner!==account)return;

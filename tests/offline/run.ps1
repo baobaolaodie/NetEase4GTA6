@@ -38,6 +38,8 @@ $cursor = New-TestProfile
 Invoke-Scenario $cursor exercise
 Invoke-Scenario $cursor pausedAway
 Invoke-Scenario $cursor early
+Invoke-Scenario $cursor accountRecovery
+Invoke-Scenario $cursor listRecovery
 if (Test-Path -Path (Join-Path $dir ($cursor+'/playback.state*'))) { throw 'unexpected checkpoint' }
 $old = New-TestProfile 'NER2 0 52 900029 4 900104 1700 0' 1
 $file = Join-Path $dir ($old+'/playback.state')

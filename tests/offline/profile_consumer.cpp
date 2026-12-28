@@ -16,7 +16,7 @@ int wmain(int argc, wchar_t** argv) {
         auto s = engine.getSnapshot();
         if (s.authState == "ready" && !s.loading && s.hasTrack) {
             assert(s.account.uid == 52 && s.currentTrack.id == _wtoi64(argv[2]));
-            assert(s.config.quality == 2 && s.config.playMode == 0 && !s.config.pauseOnExit);
+            assert(s.config.quality == 2 && s.config.playMode == 0 && !s.config.liveRadio);
             assert(s.config.stationLanguage == "zh-TW" && !s.playing);
             break;
         }

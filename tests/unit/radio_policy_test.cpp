@@ -6,7 +6,7 @@
 using namespace radio;
 
 int main() {
-    assert(Config{}.liveRadio && Config{}.pauseOnExit);
+    assert(Config{}.liveRadio);
     std::mt19937 rng(52);
     std::vector<Track> sample(2);
     sample[0].durationMs=1000; sample[1].durationMs=3000;

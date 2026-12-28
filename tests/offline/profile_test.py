@@ -88,13 +88,14 @@ with tempfile.TemporaryDirectory(dir="build") as temp, ThreadingHTTPServer(("127
     folder=Path(temp).resolve()/"配置 检查";folder.mkdir()
     cfg=folder/"config.ini"; cookie=folder/"cookie.txt"
     port=free_port(); base=f"http://127.0.0.1:{port}/"
-    cfg.write_text(f"web_port={port}\nvolume=3\ncard_mode=1\n",encoding="ascii")
+    cfg.write_text(f"web_port={port}\nvolume=3\ncard_mode=1\npause_on_exit=1\n",encoding="ascii")
     os.environ["NER_OFFLINE_TEST_PORT"]=str(provider.server_port)
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     with console("../../out/x64/NetEaseRadioWeb.exe"):
         assert api("api/state")["authState"]=="missing" and not cookie.exists()
         page=api("",raw=True)
         assert b"stationLanguage" in page and b"cfgVolume" not in page and not calls
+        assert b"pauseOnExit" not in page and "pauseOnExit" not in api("api/state")["config"]
         consume("locked")
     print("PASS: real EXE, no cookie, Unicode folder, exclusive profile lock")
     with console():
@@ -116,8 +117,8 @@ with tempfile.TemporaryDirectory(dir="build") as temp, ThreadingHTTPServer(("127
         assert api("api/track/random",{})["ok"]
         assert api("api/state")["config"]["firstTrack"]==0
         assert api("api/track/select",{"index":1})["ok"]
-        assert api("api/config",{"stationLanguage":"zh-TW","quality":2,"pauseOnExit":False})["ok"]
-    assert cookie.is_file() and "volume=" not in cfg.read_text()
+        assert api("api/config",{"stationLanguage":"zh-TW","quality":2,"liveRadio":False})["ok"]
+    assert cookie.is_file() and "volume=" not in cfg.read_text() and "pause_on_exit" not in cfg.read_text()
     print("PASS: QR, absent credentials, write failure, verification, playlist and settings")
     before = len(calls)
     consume(73)

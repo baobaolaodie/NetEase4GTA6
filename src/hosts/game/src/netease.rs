@@ -1,6 +1,6 @@
 // Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
 //! Only this module talks to the C++ engine. No desktop capture, mute hacks, or second queue.
-use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
+use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 use crate::{game, icon, inject, log, songs};
 use crate::session_clock::{SessionClock, Phase};
 #[cfg(feature = "offline")]
@@ -10,7 +10,7 @@ extern "C" {
     fn ner_start(dir: *const i8) -> i32;
     fn ner_read(dst: *mut f32, frames: u32) -> u32;
     fn ner_track(title: *mut i8, cap: u32, artist: *mut i8, cap_artist: u32) -> i32;
-    fn ner_vehicle(car: i32, tuned: i32, frozen: i32, continuing: i32);
+    fn ner_reception(requested: i32, frozen: i32);
     fn ner_station_language() -> i32;
 }
 
@@ -27,9 +27,11 @@ pub unsafe extern "C" fn test_mix_block(out: *mut [f32; inject::FRAMES * 3]) {
 #[no_mangle]
 pub extern "C" fn test_station_policy() -> i32 {
     let mut s = Reception::default();
-    let valid = !s.tick(1,true,false) && s.tick(1,true,false) && !s.tick(2,true,false)
-        && s.tick(2,true,false) && !s.tick(2,false,false) && !s.tick(0,false,false)
-        && !s.tick(3,true,true) && !s.tick(3,true,false) && s.tick(3,true,false);
+    // A tunes in. After exit and a switch to another station in B, A still requests audio.
+    let first = !s.sample(0, 1) && !s.sample(1, 2) && !s.sample(2, 3) && s.sample(2, 4);
+    let on_foot = s.sample(0, 5);
+    let in_b = s.sample(0, 6) && s.sample(0, 7);
+    let valid = first && on_foot && in_b && !s.sample(0, 7) && s.sample(0, 8);
     let preserved = unsafe { setup::test_registry() };
     (crate::session_clock::check() && preserved && valid && songs::joaat("netease_radio") == setup::RC_HASH
         && songs::joaat("netease_station_name") == setup::NAME_KEY
@@ -58,14 +60,19 @@ fn clean(bytes: &[u8]) -> String {
 }
 
 #[derive(Default)]
-struct Reception { prior: usize, confirmed: bool }
+struct Reception { prior: usize, selected_once: bool, hits: u64 }
+
 impl Reception {
-    fn tick(&mut self, car: usize, tuned: bool, frozen: bool) -> bool {
-        if frozen { return false; }
-        let candidate = if tuned {car} else {0};
-        self.confirmed = candidate != 0 && candidate == self.prior;
-        self.prior = candidate;
-        self.confirmed
+    // Before first selection, background radios must not initiate a download.
+    // Afterwards only the game knows which receivers still need this station.
+    fn sample(&mut self, selected_car: usize, hits: u64) -> bool {
+        let requested = hits != self.hits;
+        self.hits = hits;
+        if !self.selected_once {
+            self.selected_once = selected_car != 0 && selected_car == self.prior;
+            self.prior = selected_car;
+        }
+        self.selected_once && requested
     }
 }
 
@@ -83,9 +90,7 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
     let mut last_phase = None;
     let mut state = Reception::default();
     let mut previous = (String::new(),String::new());
-    let mut hits = 0;
-    let mut last_sound = None::<Instant>;
-    let mut last_active = false;
+    let mut last_active = None;
     let mut seen_block = false;
     let mut round = 0u64;
     while !crate::QUIT.load(Ordering::Relaxed) {
@@ -95,8 +100,12 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         if phase == Phase::Running && r == 0 { phase = Phase::Unavailable; }
         if last_phase != Some(phase) {
             if phase != Phase::Running {
-                ner_vehicle(0, 0, 1, 0);
-                if phase != Phase::Paused { state = Reception::default(); last_sound = None; }
+                ner_reception(0, 1);
+                last_active = None;
+                state.prior = 0;
+            } else {
+                // Discard requests that arrived while paused or loading.
+                state.hits = inject::HITS.load(Ordering::Relaxed);
             }
             log(&format!("radio clock: {phase:?}"));
             last_phase = Some(phase);
@@ -111,18 +120,19 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         // The embedded tile is static. Keep initial publication responsive; after that
         // only check that its slot is still valid once a second.
         if icon_status == 0 && round % (if round < 200 { 2 } else { 20 }) == 0 { icon::keep(base); }
-        let car = game::rq(r + game::O_PLAYER_VEH);
-        let tuned = car != 0 && game::radio_on(r) && game::player_station(base,r) == station;
-        let active = state.tick(car, tuned, false);
-        let now_hits = inject::HITS.load(Ordering::Relaxed);
-        if hits != now_hits { hits = now_hits; last_sound = Some(Instant::now()); }
-        let tail = last_sound.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
-        ner_vehicle((car != 0) as i32, active as i32, 0, tail as i32);
-        if active != last_active {
-            last_active = active;
-            log(if active { "tuned to NetEase" } else { "left NetEase or frozen" });
+        let selected_car = if !state.selected_once && game::radio_on(r) && game::player_station(base, r) == station {
+            game::rq(r + game::O_PLAYER_VEH)
+        } else { 0 };
+        let was_selected = state.selected_once;
+        let active = state.sample(selected_car, inject::HITS.load(Ordering::Relaxed));
+        if !was_selected && state.selected_once { log("first player station selection observed"); }
+        if round % 100 == 0 { crate::automatic::report(); }
+        if last_active != Some(active) {
+            ner_reception(active as i32, 0);
+            last_active = Some(active);
+            log(if active { "mixer requesting NetEase" } else { "mixer idle for NetEase" });
         }
-        if round%4 == 0 && (active || tail || !previous.0.is_empty() || !previous.1.is_empty()) {
+        if round%4 == 0 && (active || !previous.0.is_empty() || !previous.1.is_empty()) {
             let mut title = [0u8;512]; let mut artist = [0u8;512];
             let track = if ner_track(title.as_mut_ptr().cast(),512,artist.as_mut_ptr().cast(),512) != 0 {
                 (clean(&title),clean(&artist))

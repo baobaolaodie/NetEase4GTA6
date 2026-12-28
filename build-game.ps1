@@ -55,7 +55,7 @@ try {
         Check "Mixer test"
         $lab=Join-Path (Resolve-Path build/game).Path ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $lab|Out-Null
-        Set-Content -LiteralPath ($lab+'/config.ini') -Value @('volume=3','live_radio=1','pause_on_exit=0','last_playlist_id=900029','station_language=zh-CN','first_track=900100') -Encoding ascii
+        Set-Content -LiteralPath ($lab+'/config.ini') -Value @('volume=3','live_radio=1','pause_on_exit=1','last_playlist_id=900029','station_language=zh-CN','first_track=900100') -Encoding ascii
         Set-Content -LiteralPath ($lab+'/cookie.txt') -Value 'MUSIC_U=fixture' -Encoding ascii
         Set-Content -LiteralPath ($lab+'/playback.state') -Value 'NER2 0 52 900029 1 900101 4500 0' -Encoding ascii
         $before = Get-FileHash -LiteralPath ($lab+'/config.ini'),($lab+'/cookie.txt'),($lab+'/playback.state')

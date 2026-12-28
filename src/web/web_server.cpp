@@ -366,7 +366,7 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
             {"currentIndex",s.currentIndex},{"queueSize",s.queueSize},
             {"config",{{"playMode",s.config.playMode},{"quality",s.config.quality},
                        {"firstTrack",s.config.firstTrack},
-                       {"stationLanguage",s.config.stationLanguage},{"pauseOnExit",s.config.pauseOnExit},
+                       {"stationLanguage",s.config.stationLanguage},
                        {"liveRadio",s.config.liveRadio},{"lastPlaylistId",s.config.lastPlaylistId}}}});
     } else if (method == "POST" && path == "/api/config") {
         const auto data = json::parse(body,nullptr,false);
@@ -376,7 +376,6 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
             cfg.playMode = data.value("playMode",cfg.playMode);
             cfg.quality = data.value("quality",cfg.quality);
             cfg.liveRadio = data.value("liveRadio",cfg.liveRadio);
-            cfg.pauseOnExit = data.value("pauseOnExit",cfg.pauseOnExit);
             cfg.stationLanguage = data.value("stationLanguage",cfg.stationLanguage);
             const auto& lang = cfg.stationLanguage;
             const bool valid = (lang=="auto" || lang=="zh-CN" || lang=="zh-TW" || lang=="en") &&

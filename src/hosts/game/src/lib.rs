@@ -11,6 +11,7 @@ use windows_sys::Win32::{Foundation::{BOOL,HINSTANCE,TRUE},System::{SystemServic
 
 mod game;
 mod session_clock;
+mod automatic;
 mod hook;
 mod setup;
 pub mod probe;
@@ -256,7 +257,7 @@ fn start_up() -> Result<(), String> { unsafe {
         return Err("another copy is active".into());
     }
     INSTANCE = handle;
-    log("NetEaseRadio native 0.2.0: waiting for supported game (1.0.2.1)");
+    log("NetEaseRadio native 0.2.0-rc6: waiting for supported game (1.0.2.1)");
     let mut found = None;
     for _ in 0..180 {
         if let Some((base, size)) = find_image() {
@@ -271,7 +272,11 @@ fn start_up() -> Result<(), String> { unsafe {
     let r = wait_ready(base).ok_or("radio unavailable")?;
     IMAGE.store(base, Ordering::Release);
     let before = game::wheel_count(r);
+    let start = std::time::Instant::now();
+    automatic::install(base, size)?;
+    let filtered = start.elapsed();
     netease::start_source()?;
+    let source = start.elapsed();
     let clone = setup::prepare_station(r)?;
     silence::install(base,clone)?;
     let label = clone + setup::NAME_OFF;
@@ -283,7 +288,10 @@ fn start_up() -> Result<(), String> { unsafe {
         return Err("game radio changed during startup".into());
     }
     setup::publish_station(r,clone)?;
+    let published = start.elapsed();
     let icon_status = icon::vi_icon_install(std::ptr::null());
+    log(&format!("setup wall time: auto filters {filtered:?}, source {:?}, station {:?}, icon {:?}",
+        source - filtered, published - source, start.elapsed() - published));
     log(&format!("native wheel {before} -> {}; icon status {icon_status}; mixer installed",game::wheel_count(r)));
     netease::run(base,clone,icon_status,clock)
 } }
