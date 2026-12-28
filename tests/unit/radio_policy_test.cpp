@@ -7,6 +7,21 @@ using namespace radio;
 
 int main() {
     assert(Config{}.liveRadio && Config{}.pauseOnExit);
+    std::mt19937 rng(52);
+    std::vector<Track> sample(2);
+    sample[0].durationMs=1000; sample[1].durationMs=3000;
+    int longTrack=0;
+    for (int i=0;i<10000;++i) {
+        const auto c = randomLaunch(sample,rng);
+        assert(c.index>=0 && c.index<2 && c.offset>=0 && c.offset<sample[c.index].durationMs);
+        longTrack += c.index;
+    }
+    assert(longTrack>7200 && longTrack<7800); // random broadcast time, not uniform song index
+    sample[0].durationMs=0;
+    for(int i=0;i<50;++i) assert(randomLaunch(sample,rng).offset==0);
+    sample[0].durationMs=INT64_MAX;
+    assert(randomLaunch(sample,rng).offset==0 && randomLaunch({},rng).index==-1);
+
     std::vector<Track> tracks(3);
     tracks[0].durationMs = 180000;
     tracks[1].durationMs = 210000;

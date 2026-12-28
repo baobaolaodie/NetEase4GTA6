@@ -112,10 +112,17 @@ with tempfile.TemporaryDirectory(dir="build") as temp, ThreadingHTTPServer(("127
         assert api("api/playlist/load",{"id":"42"})["ok"]
         until(lambda s:s["currentPlaylistId"]=="42" and not s["loading"])
         assert api("api/track/select",{"index":1})["ok"]
+        assert api("api/state")["config"]["firstTrack"]==73
+        assert api("api/track/random",{})["ok"]
+        assert api("api/state")["config"]["firstTrack"]==0
+        assert api("api/track/select",{"index":1})["ok"]
         assert api("api/config",{"stationLanguage":"zh-TW","quality":2,"pauseOnExit":False})["ok"]
     assert cookie.is_file() and "volume=" not in cfg.read_text()
     print("PASS: QR, absent credentials, write failure, verification, playlist and settings")
+    before = len(calls)
     consume(73)
+    assert calls[before:]==["/api/w/nuser/account/get", "/api/v6/playlist/detail"]
+    assert not (folder/"playback.state").exists()
     with console():
         until(lambda s:s["authState"]=="ready" and s["currentIndex"]==1)
         track=api("api/search?q=test")["tracks"][0]

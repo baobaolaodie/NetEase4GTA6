@@ -61,7 +61,6 @@ struct Config {
     std::string stationLanguage = "auto";
     int64_t firstTrack = 0;
     int64_t owner = 0;
-    uint64_t selection = 0;
 };
 
 struct Snapshot {
@@ -96,7 +95,6 @@ public:
     std::string cacheDir() const;
     void log(const std::string& msg);
 
-    void setFreezeQuery(bool (*query)());
     void setReception(bool audible, bool automatic, bool frozen = false);
     void setActiveWebPort(int port);
 
@@ -111,6 +109,7 @@ public:
     std::vector<Track>    getQueue();
     void loadPlaylistAsync(const std::string& playlistId, bool autoPlay = true);
     bool playTrackAt(int index);
+    bool clearFirstTrack();
     bool playSingleTrack(const Track& t);
     std::vector<Track> searchSongs(const std::string& query, std::string& outErr);
 
@@ -127,6 +126,7 @@ public:
     void setPlayMode(int mode);
     uint32_t readPcm(float* output, uint32_t frames);
     Snapshot getSnapshot();
+    bool nowPlaying(std::string& title, std::string& artist);
 
 private:
     RadioEngine() = default;

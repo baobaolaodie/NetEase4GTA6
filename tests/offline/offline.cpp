@@ -17,7 +17,8 @@ const int64_t base = 900100;
 const int queueSize = 9;
 std::atomic<int> lookups{0}, copies{0};
 std::atomic<bool> holdPrefetch{false}, prefetchHeld{false}, prefetchCancelled{false};
-std::atomic<bool> freezeSignal{false}, brokenSources{false}, earlyTune{false};
+std::atomic<bool> brokenSources{false}, earlyTune{false};
+std::atomic<int> playlistReads{0};
 std::atomic<bool> holdNext{false}, held{false}, releaseGate{false};
 std::wstring root;
 radio::RadioEngine& engine = radio::RadioEngine::instance();
@@ -107,16 +108,7 @@ void checkPauses() {
     auto end = playing(6, int(start.posMs)+30);
     printf("suspended: %lld -> %lld ms\n",(long long)start.posMs,(long long)end.posMs);
     require(end.posMs < start.posMs+500, "game pause counted as on-air time");
-    puts("PASS: simulated game pause excluded from clock");
-    freezeSignal = true;
-    until("observer missed pause with stopped script",[](const radio::Snapshot& s){return !s.playing;});
-    const auto stopped = engine.getSnapshot().posMs;
-    Sleep(750);
-    freezeSignal = false;
-    engine.setReception(true,true);
-    const auto afterFreeze = playing(6,int(stopped)+35);
-    require(afterFreeze.posMs-stopped<400,"thread pause advanced");
-    puts("PASS: pause observer stopped audio without any script calls");
+    puts("PASS: explicit game freeze excluded from elapsed time");
 }
 
 void checkRetuning() {
@@ -215,16 +207,10 @@ void checkPausedAway() {
     engine.setReception(true,true);
     auto heard = playing(0, 100);
     away(false, 250);
-    const auto frozenAt = GetTickCount64();
     engine.setReception(false,true,true);
-    const auto saved = radio::wideFromUtf8(engine.dataDir()+"playback.state");
-    until("no checkpoint on freeze", [&](const radio::Snapshot&) {
-        return GetFileAttributesW(saved.c_str()) != INVALID_FILE_ATTRIBUTES;
-    }, 1500);
-    const auto delay = GetTickCount64()-frozenAt;
     const auto paused = engine.getSnapshot();
     require(paused.currentIndex==0 && paused.posMs >= heard.posMs+210, "active time before pause lost");
-    // No script frames arrive while paused; the background save interval must not restart time.
+    // Cross the former 5 s checkpoint boundary. No progress file should appear.
     Sleep(5300);
     const auto still = engine.getSnapshot();
     require(!still.playing && still.currentIndex==0 && still.posMs==paused.posMs, "off-air time advanced while frozen");
@@ -233,68 +219,28 @@ void checkPausedAway() {
     engine.setReception(true,true);
     auto back = playing(0, int(paused.posMs)+200);
     require(back.posMs < paused.posMs+600 && lookups == 1, "wrong tune or redownload after pause");
-    printf("PASS: away %lld -> paused %lld -> still %lld -> resumed %lld ms; checkpoint observed at %llu ms\n",
-        (long long)heard.posMs,(long long)paused.posMs,(long long)still.posMs,(long long)back.posMs,delay);
+    printf("PASS: away %lld -> paused %lld -> still %lld -> resumed %lld ms\n",
+        (long long)heard.posMs,(long long)paused.posMs,(long long)still.posMs,(long long)back.posMs);
 }
 
-// Simulate a runtime ending the process without a plugin shutdown callback.
-void leaveWithoutStop() {
-    engine.setReception(true,true);
-    engine.playTrackAt(4);
-    playing(4, 1550);
-    engine.setReception(false,true,true);
-    const auto file = radio::wideFromUtf8(engine.dataDir()+"playback.state");
-    until("freeze was not saved", [&](const radio::Snapshot&) {
-        return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES;
-    }, 1500);
-    puts("PASS: leaving test process without RadioEngine::stop after pause checkpoint");
-    fflush(stdout);
-    std::_Exit(0);
-}
-
-void exerciseAndSave() {
+void exercise() {
     checkNaturalEndAndBurst();
     checkPauses();
     checkRetuning();
     checkRecovery();
     checkClockAndShuffle();
-    engine.setPlayMode(radio::MODE_LIST_LOOP);
-    engine.playTrackAt(4);
-    auto saved = playing(4,1700);
-    printf("before stop: index=4 pos=%lld ms\n", (long long)saved.posMs);
-    require(saved.posMs < 2300, "cursor changed before stop");
 }
 
-void restart() {
-    require(engine.getSnapshot().currentIndex==4, "restored wrong queue position");
-    engine.setReception(true,true);
-    auto s=playing(4);
-    printf("after process restart: index=%d pos=%lld ms\n",s.currentIndex,(long long)s.posMs);
-    require(s.posMs>=1350 && s.posMs<2700, "saved cursor lost or offline time counted");
-    puts("PASS: second process restored item and progress without counting closed time");
-}
-
-void saveShuffle() {
-    require(engine.getConfig().playMode == radio::MODE_SHUFFLE, "missing desktop shuffle selection");
-    engine.setReception(true, true);
-    playing(0);
-    engine.next();
-    until("shuffle", [](const radio::Snapshot& s){ return s.currentIndex != 0 && s.playing; });
-    engine.pause();
-    printf("shuffle stop index=%d\n", engine.getSnapshot().currentIndex);
-}
-
-void resumeShuffle() {
-    const auto s = engine.getSnapshot();
-    require(s.config.playMode == radio::MODE_SHUFFLE && s.currentIndex > 0, "shuffle restart lost slot");
-    engine.setReception(true, true);
-    Sleep(280);
-    require(!engine.getSnapshot().playing && lookups == 0, "restarted against manual pause");
-    engine.prev();
-    playing(0);
-    engine.next();
-    playing(s.currentIndex);
-    puts("PASS: shuffle round and manual pause survived restart");
+void checkSession() {
+    const auto first = engine.getSnapshot();
+    require(first.currentIndex==0 && first.posMs==0, "legacy checkpoint won over configured song");
+    for(int i=0; i<72000; ++i) engine.setReception(false,true,false);
+    require(playlistReads==1 && lookups==0 && copies==0,"idle control loop fetched network data");
+    engine.setReception(true,true); playing(0,100);
+    engine.setReception(false,true); engine.setReception(false,true,true);
+    engine.setReception(false,true); engine.setReception(true,true); playing(0,150);
+    require(playlistReads==1 && lookups==1, "station change refetched queue or current audio");
+    puts("PASS: 72000 idle samples + retune: 1 playlist read and 1 on-demand audio lookup");
 }
 }  // namespace
 
@@ -326,6 +272,7 @@ bool NetEaseApi::getPlaylistTracks(const std::string& id,std::string& name, std:
 #ifdef NER_TEST_SOURCE
     root = wideFromUtf8(engine.dataDir());
 #endif
+    ++playlistReads;
     if (earlyTune && !waitForRelease()) return false;
     if(id == "empty"){name="Blank";return true;}
     if(id != listId){err="unexpected playlist"; return false;}
@@ -371,7 +318,6 @@ int main(int argc, char** argv) {
     if (!length || length >= MAX_PATH) return 2;
     root = path;
     root.resize(root.find_last_of(L"\\/") + 1);
-    engine.setFreezeQuery([](){ return freezeSignal.load(); });
     earlyTune = scenario == "early";
     if (!engine.start(radio::utf8FromWide(root) + profile, true, true)) return 3;
     std::atomic<bool> done{false};
@@ -397,17 +343,10 @@ int main(int argc, char** argv) {
             playing(0);
             require(lookups == 1, "double load on first tune");
             puts("PASS: tuned before playlist arrival");
-        } else if (scenario == "exercise") exerciseAndSave();
+        } else if (scenario == "exercise") exercise();
         else if (scenario == "pausedAway") checkPausedAway();
-        else if (scenario == "noStop") leaveWithoutStop();
-        else if (scenario == "restart") restart();
-        else if (scenario == "saveShuffle") saveShuffle();
-        else if (scenario == "resumeShuffle") resumeShuffle();
-        else if (scenario == "clean") {
-            const auto s = engine.getSnapshot();
-            require(s.currentIndex == 0 && s.posMs == 0 && !s.playing, "invalid state was used");
-            puts("PASS: invalid or mismatched restart state ignored");
-        } else throw std::runtime_error("unknown scenario");
+        else if (scenario == "session") checkSession();
+        else throw std::runtime_error("unknown scenario");
         done=true; consumer.join(); engine.stop();
         return 0;
     } catch (const std::exception& ex) {

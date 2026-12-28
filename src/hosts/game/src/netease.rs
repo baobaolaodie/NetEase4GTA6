@@ -108,7 +108,9 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         if round%20 == 0 && round < 2400 && matches!(icon_status,1|2|8) {
             icon_status = icon::vi_icon_install(std::ptr::null());
         }
-        if icon_status == 0 && round%2 == 0 { icon::keep(base); }
+        // The embedded tile is static. Keep initial publication responsive; after that
+        // only check that its slot is still valid once a second.
+        if icon_status == 0 && round % (if round < 200 { 2 } else { 20 }) == 0 { icon::keep(base); }
         let car = game::rq(r + game::O_PLAYER_VEH);
         let tuned = car != 0 && game::radio_on(r) && game::player_station(base,r) == station;
         let active = state.tick(car, tuned, false);

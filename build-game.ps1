@@ -55,14 +55,20 @@ try {
         Check "Mixer test"
         $lab=Join-Path (Resolve-Path build/game).Path ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $lab|Out-Null
-        Set-Content -LiteralPath ($lab+'/config.ini') -Value @('volume=3','live_radio=1','pause_on_exit=0','last_playlist_id=900029','station_language=zh-CN') -Encoding ascii
+        Set-Content -LiteralPath ($lab+'/config.ini') -Value @('volume=3','live_radio=1','pause_on_exit=0','last_playlist_id=900029','station_language=zh-CN','first_track=900100') -Encoding ascii
         Set-Content -LiteralPath ($lab+'/cookie.txt') -Value 'MUSIC_U=fixture' -Encoding ascii
-        Set-Content -LiteralPath ($lab+'/playback.state') -Value 'NER1 52 900029 0 900100 0 1' -Encoding ascii
-        $before = Get-FileHash -LiteralPath ($lab+'/config.ini'),($lab+'/cookie.txt')
+        Set-Content -LiteralPath ($lab+'/playback.state') -Value 'NER2 0 52 900029 1 900101 4500 0' -Encoding ascii
+        $before = Get-FileHash -LiteralPath ($lab+'/config.ini'),($lab+'/cookie.txt'),($lab+'/playback.state')
         ffmpeg.exe -nostdin -loglevel error -f lavfi -i 'aevalsrc=0.25|-0.5:s=48000:d=2' -c:a flac -n ($lab+'/short.flac'); Check "Synthetic stereo data"
         ffmpeg.exe -nostdin -loglevel error -f lavfi -i 'aevalsrc=0.25|-0.5:s=48000:d=20' -c:a flac -n ($lab+'/long.flac'); Check "Synthetic stereo data"
         & ./build/game/game_mix.exe $lab; Check "Offline game mixer"
         foreach ($entry in $before) { if ($entry.Hash -ne (Get-FileHash -LiteralPath $entry.Path).Hash) { throw 'Game modified the desktop profile' } }
+        $session = Join-Path $lab 'random'
+        New-Item -ItemType Directory -Path $session | Out-Null
+        Copy-Item -LiteralPath ($lab+'/cookie.txt'),($lab+'/short.flac'),($lab+'/long.flac') -Destination $session
+        Set-Content -LiteralPath ($session+'/config.ini') -Value @('last_playlist_id=900029','live_radio=0','station_language=zh-CN') -Encoding ascii
+        & ./build/game/game_mix.exe $session random; Check 'Random launch and retune'
+        if (Test-Path -Path ($session+'/playback.state*')) { throw 'Unexpected playback progress file' }
     }
     Get-FileHash -Algorithm SHA256 out/native/NetEaseRadio.dll
 } finally {

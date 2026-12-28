@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include "radio_engine.h"
 #include "netease_radio/source.h"
 
 extern "C" void test_mix_block(float* out);
@@ -35,11 +37,36 @@ static void pull(const char* expected) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    assert(argc == 2 && test_station_policy());
+    assert((argc == 2 || argc == 3) && test_station_policy());
     char dir[2048]{};
     assert(WideCharToMultiByte(CP_UTF8,0,argv[1],-1,dir,sizeof dir,nullptr,nullptr));
     assert(ner_start(dir));
     assert(ner_station_language()==1);
+    if (argc == 3) {
+        assert(!wcscmp(argv[2], L"random"));
+        const auto deadline = GetTickCount64()+4000;
+        auto& engine = radio::RadioEngine::instance();
+        while (!engine.getSnapshot().hasTrack && GetTickCount64() < deadline) Sleep(5);
+        auto before = engine.getSnapshot();
+        assert(before.hasTrack && !before.playing && before.posMs>=0 && before.posMs<before.durMs);
+        const auto title = before.currentTrack.title;
+        if (before.durMs - before.posMs <= 500) {
+            // At the tail, consume the remaining partial block and expect natural advance.
+            const auto next = "静音" + std::to_string((before.currentIndex + 1) % before.queueSize);
+            ner_vehicle(1,1,0,0); pull(next.c_str());
+        } else {
+            ner_vehicle(1,1,0,0); pull(title.c_str());
+            ner_vehicle(1,0,0,0); silent();
+            const auto position = engine.getSnapshot().posMs;
+            Sleep(100);
+            ner_vehicle(1,1,0,0); pull(title.c_str());
+            assert(engine.getSnapshot().posMs - position < 50);
+        }
+        ner_stop();
+        printf("PASS: random in-bounds launch index=%d offset=%lld ms, session-only cursor\n",
+               before.currentIndex, (long long)before.posMs);
+        return 0;
+    }
     silent(); ner_vehicle(1,1,0,0); pull("静音0");
     ner_vehicle(1,1,1,0); silent();
     ner_vehicle(1,1,0,0); pull("静音0");

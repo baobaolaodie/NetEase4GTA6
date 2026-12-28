@@ -365,6 +365,7 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
             {"currentPlaylistId",s.currentPlaylistId},{"currentPlaylistName",s.currentPlaylistName},
             {"currentIndex",s.currentIndex},{"queueSize",s.queueSize},
             {"config",{{"playMode",s.config.playMode},{"quality",s.config.quality},
+                       {"firstTrack",s.config.firstTrack},
                        {"stationLanguage",s.config.stationLanguage},{"pauseOnExit",s.config.pauseOnExit},
                        {"liveRadio",s.config.liveRadio},{"lastPlaylistId",s.config.lastPlaylistId}}}});
     } else if (method == "POST" && path == "/api/config") {
@@ -413,6 +414,8 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
         json arr = json::array();
         for (const auto& t : tracks) arr.push_back(trackToJson(t));
         sendResponse(sock, 200, "OK", "application/json; charset=utf-8", json{{"ok", err.empty()}, {"error", err}, {"tracks", arr}}.dump());
+    } else if (method == "POST" && path == "/api/track/random") {
+        reply({{"ok",eng.clearFirstTrack()}});
     } else if (method == "POST" && path == "/api/track/select") {
         const auto data = json::parse(body,nullptr,false);
         reply({{"ok",data.contains("index") && data["index"].is_number_integer() && eng.playTrackAt(data["index"].get<int>())}});

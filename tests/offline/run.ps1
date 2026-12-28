@@ -34,24 +34,15 @@ function Invoke-Scenario([string]$id, [string]$scenario) {
     if ($LASTEXITCODE) { throw "Scenario $scenario failed: $LASTEXITCODE" }
 }
 
-$interrupted = New-TestProfile
-Invoke-Scenario $interrupted noStop
-Invoke-Scenario (New-TestProfile) pausedAway
-Invoke-Scenario $interrupted restart
-
 $cursor = New-TestProfile
 Invoke-Scenario $cursor exercise
-# Run independent cases while the first process is closed; ensure a measurable gap.
-$closed = [Diagnostics.Stopwatch]::StartNew()
-Invoke-Scenario (New-TestProfile) early
-Invoke-Scenario (New-TestProfile 'NER1 52 900029 4 900104 1700') clean   # Truncated
-Invoke-Scenario (New-TestProfile 'NER1 8 900029 4 900104 1700 0') clean  # Wrong account
-Invoke-Scenario (New-TestProfile 'NER1 52 900029 4 999999 1700 0') clean # Removed track
-$shuffle = New-TestProfile -mode 1
-$settings = Join-Path $dir ($shuffle + '/config.ini')
-$before = (Get-FileHash -LiteralPath $settings).Hash
-Invoke-Scenario $shuffle saveShuffle
-Invoke-Scenario $shuffle resumeShuffle
-if ((Get-FileHash -LiteralPath $settings).Hash -ne $before) { throw 'Game changed desktop settings' }
-if ($closed.ElapsedMilliseconds -lt 1700) { Start-Sleep -Milliseconds (1700 - $closed.ElapsedMilliseconds) }
-Invoke-Scenario $cursor restart
+Invoke-Scenario $cursor pausedAway
+Invoke-Scenario $cursor early
+if (Test-Path -Path (Join-Path $dir ($cursor+'/playback.state*'))) { throw 'unexpected checkpoint' }
+$old = New-TestProfile 'NER2 0 52 900029 4 900104 1700 0' 1
+$file = Join-Path $dir ($old+'/playback.state')
+$before=Get-FileHash -LiteralPath $file
+Invoke-Scenario $old session
+Invoke-Scenario $old session
+if ((Get-FileHash -LiteralPath $file).Hash -ne $before.Hash) {throw 'legacy checkpoint overwritten'}
+if (Test-Path -LiteralPath ($file+'.tmp')) {throw 'checkpoint temporary file created'}

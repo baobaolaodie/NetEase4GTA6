@@ -19,7 +19,8 @@ inline constexpr const char* kWebUiHtml = R"HTML(<!DOCTYPE html>
 <button class="primary" id="save" disabled>保存设置</button></form></section>
 <section><h2>我的歌单</h2><div class="list" id="lists">请先登录</div></section></div>
 <section><h2 id="listName">电台内容</h2><p id="hint"></p><form class="line" id="search"><input id="query" placeholder="搜索网易云单曲" aria-label="搜索单曲"><button>搜索</button><button type="button" id="back">返回歌单</button></form>
-<p id="help">点选左侧歌单即保存。点击歌单中的曲目可指定下一次起播位置。</p><div class="list" id="songs"></div></section></div>
+<p id="help">默认每次进游戏随机切入歌单中的某个时刻；指定曲目后，每次从该曲开头播放。</p>
+<button id="randomStart" hidden>恢复随机开局</button><div class="list" id="songs"></div></section></div>
 <footer>选择搜索结果会将电台内容设为该单曲。音量只由游戏控制。关闭浏览器标签页不会关闭控制台进程。</footer>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -53,25 +54,36 @@ function entries(id,rows,selected,action){
 async function persist(url,data){const r=await api(url,data);if(!r.ok){hint(r.error||"保存失败，请检查目录权限");return false;}searching=false;queueKey="";await refresh();return true;}
 async function refresh(){
  const token=++revision;try{const s=await api("state");if(token!==revision)return;
- if(!loaded){for(const k of ["playMode","quality","stationLanguage"])$(k).value=String(s.config[k]);for(const k of ["pauseOnExit","liveRadio"])$(k).value=s.config[k]?"1":"0";loaded=true;$("save").disabled=false;}
+ if(!loaded){
+   for(const k of ["playMode","quality","stationLanguage"])$(k).value=String(s.config[k]);
+   for(const k of ["pauseOnExit","liveRadio"])$(k).value=s.config[k]?"1":"0";
+   loaded=true;$("save").disabled=false;
+ }
  const ready=s.authState==="ready";const who=ready?s.account.nickname:"";
  $("account").textContent=ready?(who||"已登录"):({checking:"正在验证…",missing:"尚未登录",invalid:"登录已失效",offline:"网络异常，登录文件已保留",storage_error:"无法保存登录信息"}[s.authState]||"未登录");
  $("logout").hidden=!ready;$("retry").disabled=s.authState==="checking";
  if(auth!==s.authState||who!==account){auth=s.authState;account=who;playlist="";queueKey="";searching=false;cancelQr();
  $("lists").textContent="请先登录";$("songs").replaceChildren();$("listName").textContent="电台内容";$("login").hidden=ready||auth==="checking"||auth==="offline";
  if(auth==="missing"||auth==="invalid")startQr();if(auth==="storage_error")$("qrText").textContent=s.statusHint;}
- $("hint").textContent=s.statusHint;if(!ready)return;
- const key=s.currentPlaylistId+":"+s.currentIndex+":"+s.queueSize;
+ $("hint").textContent=s.statusHint;
+ $("randomStart").hidden=!ready||searching||!s.config.firstTrack||s.currentPlaylistId==="fm";
+ if(!ready)return;
+ const key=[s.currentPlaylistId,s.currentIndex,s.queueSize,s.config.firstTrack].join(":");
  if(playlist!==s.currentPlaylistId||!$("lists").childElementCount){const rows=await api("playlists");if(token!==revision)return;playlist=s.currentPlaylistId;
  entries("lists",rows,r=>r.id===playlist,async r=>{hint("");await persist("playlist/load",{id:r.id});});}
  if(!searching&&!s.loading&&key!==queueKey){const q=await api("queue");if(token!==revision||searching)return;queueKey=key;
  $("listName").textContent=(s.currentPlaylistName||"电台内容")+" · "+q.tracks.length+" 首";
- $("help").textContent="点击曲目可保存起播位置。";entries("songs",q.tracks,(_,i)=>i===q.currentIndex,async (_,i)=>{if(await persist("track/select",{index:i}))hint("已保存起始曲目");});}
+ const fm=playlist==="fm", pinned=q.tracks.some(t=>t.id===s.config.firstTrack);
+ $("help").textContent=fm?"私人 FM 由服务端推荐，不能指定首曲。":pinned?"每次从已选曲目开头播放。可恢复随机开局。":"每次进游戏随机切入歌单中的某个时刻，点击曲目可固定起始曲。";
+ entries("songs",q.tracks,t=>!fm&&t.id===s.config.firstTrack,async (_,i)=>{if(!fm&&await persist("track/select",{index:i}))hint("已固定起始曲目");});
+ if(fm)$("songs").querySelectorAll("button").forEach(b=>b.disabled=true);
+ }
  }catch(e){if(token===revision)hint("控制台未连接，请检查桌面程序是否运行。");}
 }
 $("renew").onclick=startQr;$("retry").onclick=async()=>{cancelQr();await api("account/refresh",{});auth="";await refresh();};
 $("logout").onclick=async()=>{if(!confirm("退出登录并删除本地登录凭据？"))return;cancelQr();if(!(await api("logout",{})).ok)hint("无法删除本地凭据");await refresh();};
 $("options").onsubmit=async e=>{e.preventDefault();const saved=await api("config",{playMode:+$("playMode").value,quality:+$("quality").value,stationLanguage:$("stationLanguage").value,pauseOnExit:$("pauseOnExit").value==="1",liveRadio:$("liveRadio").value==="1"});hint(saved.ok?"设置已保存，可以关闭控制台":"保存失败");};
+$("randomStart").onclick=async()=>{if(await persist("track/random",{}))hint("已恢复随机开局");};
 $("back").onclick=()=>{searching=false;queueKey="";refresh();};
 $("search").onsubmit=async e=>{e.preventDefault();const q=$("query").value.trim();if(!q||auth!=="ready")return;searching=true;const owner=account;try{const r=await api("search?q="+encodeURIComponent(q));if(!searching||owner!==account)return;
  $("listName").textContent="搜索结果";$("help").textContent="选择一首会替换当前歌单，改为单曲电台。";

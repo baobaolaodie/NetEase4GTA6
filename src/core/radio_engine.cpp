@@ -129,10 +129,6 @@ struct EngineState {
     uint64_t playlistRequest = 0;
     uint64_t lastPause = 0;
     bool autoStart = false;
-    bool (*freezeQuery)() = nullptr;
-    std::thread monitor;
-    std::atomic<bool> saveRequested{false};
-    std::string resumeData;
     std::string statusHint = "正在初始化...";
     int activeWebPort = 16380;
     int audioSlot = 0;
@@ -196,87 +192,6 @@ void selectTrack(EngineState& st, int index) {
     armClock(st, clockMs());
 }
 
-// Store a cursor only, never a timestamp: time outside the process must not count.
-// IDs are private local state. Keep the shuffle seed only for an identical queue.
-void checkpoint(EngineState& st) {
-    std::string value;
-    {
-        std::lock_guard<std::mutex> guard(st.mu);
-        if (!st.started || st.currentIndex < 0 || st.queueOwner != st.account.uid ||
-            st.currentPlaylistId.empty() || st.currentPlaylistId == "fm") return;
-        const auto now = clockMs();
-        capturePosition(st);
-        settle(st, now);
-        armClock(st, now);
-        std::ostringstream out;
-        out << "NER2 " << st.config.selection << " " << st.queueOwner << " " << st.currentPlaylistId << " " << st.currentIndex
-            << " " << st.queue[st.currentIndex].id << " " << st.offsetMs << " " << st.userPaused;
-        if (st.config.playMode == MODE_SHUFFLE) {
-            out << " " << st.order.seed << " " << st.order.first << " " << st.order.round << " " << st.order.pos;
-            for (const auto& t : st.queue) out << " " << t.id;
-            out << " " << st.order.heard.size();
-            for (auto key : st.order.heard) out << " " << key;
-        }
-        value = out.str();
-        if (value == st.resumeData) return;
-    }
-    const auto path = wideFromUtf8(st.dataDir + "playback.state");
-    const auto temp = path + L".tmp";
-    if (writeTextFile(temp, value) && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::lock_guard<std::mutex> lk(st.mu);
-        st.resumeData = value;
-    }
-}
-
-void restore(EngineState& st) {
-    std::istringstream in(st.resumeData);
-    std::string tag, playlist;
-    int64_t uid, song, offset;
-    bool paused;
-    int index;
-    uint64_t selection = 0;
-    if (!(in >> tag)) return;
-    if (tag == "NER2") { if (!(in >> selection)) return; }
-    else if (tag != "NER1") return;
-    if (selection != st.config.selection || !(in >> uid >> playlist >> index >> song >> offset >> paused) ||
-        uid != st.queueOwner || playlist != st.currentPlaylistId || playlist == "fm" || offset < 0) return;
-    const int n = static_cast<int>(st.queue.size());
-    if (index < 0 || index >= n || st.queue[index].id != song) {
-        index = 0;
-        while (index < n && st.queue[index].id != song) ++index;
-        if (index == n) return;
-    }
-    const auto length = st.queue[index].durationMs;
-    st.currentIndex = index;
-    st.apiDurMs = length;
-    st.offsetMs = offset < length ? offset : 0;
-    // There is no manual resume action on the native wheel. Do not inherit a
-    // latched pause from the previous player after upgrading.
-#ifdef NER_GAME_HOST
-    st.userPaused = false;
-#else
-    st.userPaused = paused;
-#endif
-    st.order.reset(n, index, st.rng());
-    PlayOrder saved;
-    if (st.config.playMode != MODE_SHUFFLE || !(in >> saved.seed >> saved.first >> saved.round >> saved.pos) ||
-        saved.first < 0 || saved.first >= n || saved.pos < 0 || saved.pos >= n) return;
-    for (const auto& t : st.queue) {
-        int64_t id;
-        if (!(in >> id) || id != t.id) return;
-    }
-    int historyCount;
-    if (!(in >> historyCount) || historyCount < 0 || historyCount > 128) return;
-    for (int i = 0; i < historyCount; ++i) {
-        uint64_t key;
-        if (!(in >> key) || (!saved.heard.empty() && key <= saved.heard.back())) return;
-        saved.heard.push_back(key);
-    }
-    std::string extra;
-    if (in >> extra) return;
-    saved.deal(n);
-    if (saved.slots[saved.pos] == index) st.order = std::move(saved);
-}
 
 EngineState& S() {
 #ifdef NER_GAME_HOST
@@ -285,7 +200,7 @@ EngineState& S() {
     struct Owner {
         EngineState* state = new EngineState;
         ~Owner() {
-            if (!state->running && !state->worker.joinable() && !state->monitor.joinable()) delete state;
+            if (!state->running && !state->worker.joinable()) delete state;
         }
     };
     static Owner owner;
@@ -296,17 +211,23 @@ EngineState& S() {
 #endif
 }
 
-// The monitor owns this job. Keep speculative I/O off both the monitor and the
-// foreground worker so a slow CDN cannot delay a pause or a manual skip.
+// The existing task worker schedules one speculative job. The transfer itself
+// must not block explicit play requests or cancellation on a slow network.
 struct Prefetch {
     std::future<void> job;
     uint64_t attempted = 0;
     uint64_t observed = 0;
     uint64_t checkAt = 0;
 
+    std::chrono::milliseconds delay(uint64_t generation) const {
+        const auto now = clockMs();
+        if (generation != observed || now >= checkAt) return std::chrono::milliseconds(250);
+        return std::chrono::milliseconds(checkAt - now);
+    }
+
     void poll(EngineState& st, uint64_t now) {
         const uint64_t gen = st.playGen;
-        if (gen == attempted || now < checkAt) return;
+        if (gen == attempted || (gen == observed && now < checkAt)) return;
         checkAt = now + 250;
         if (job.valid() && job.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return;
         NextAudio next;
@@ -320,7 +241,14 @@ struct Prefetch {
             if (observed != gen) { observed = gen; checkAt = now + 500; return; }
             const auto duration = st.audio.getDurationMs();
             const auto remaining = duration - st.audio.getPositionMs();
-            if (remaining <= 0 || remaining > (std::min)(int64_t(12000), duration / 3)) return;
+            if (remaining <= 0) return;
+            const auto untilWindow = remaining - (std::min)(int64_t(12000), duration / 3);
+            if (untilWindow > 0) {
+                // Consumption cannot outrun normal playback for long. A new track or seek
+                // changes generation and interrupts this wait via the foreground queue.
+                checkAt = now + (std::min)(untilWindow, int64_t(5000));
+                return;
+            }
             attempted = gen;
             auto preview = st.order; // Never mutate the real shuffle bag or listening history.
             const int idx = preview.navigate(st.currentIndex, int(st.queue.size()), st.config.playMode,
@@ -411,8 +339,6 @@ std::string RadioEngine::cacheDir() const {
     return S().cacheDir;
 }
 
-void RadioEngine::setFreezeQuery(bool (*query)()) { S().freezeQuery = query; }
-
 bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGame) {
     auto& st = S();
     if (dataDirIn.empty() || st.running.exchange(true)) return false;
@@ -432,7 +358,6 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
         st.inGame = inGame;
         st.audible = false;
         st.autoStart = false;
-        st.saveRequested = false;
         st.authState = "checking";
         st.qrKey.clear();
         ++st.authRevision;
@@ -460,7 +385,6 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
     }
 
     loadConfig();
-    st.resumeData = readTextFile(wideFromUtf8(st.dataDir + "playback.state"));
     loadCookieFile();
     log(inGame ? "Radio engine started" : "Configuration tool started");
 
@@ -484,32 +408,6 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
     st.playlistRequest = 1;
     st.worker = std::thread([this]() { this->workerLoop(); });
 
-    // All profile writes stay on the monitor, never on the mixer or in DllMain.
-    if (startAudio) st.monitor = std::thread([this]() {
-        auto& state = S();
-        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        Prefetch prefetch;
-        auto savedAt = clockMs();
-        while (state.running) {
-            std::unique_lock<std::mutex> lock(state.qMu);
-            state.qCv.wait_for(lock, std::chrono::milliseconds(100), [&] {
-                return !state.running || state.saveRequested.load();
-            });
-            if (!state.running) break;
-            lock.unlock();
-            if (state.freezeQuery && state.freezeQuery()) setReception(false, false, true);
-            const auto now = clockMs();
-            try { prefetch.poll(state, now); }
-            catch (...) { /* Speculation is optional even under resource pressure. */ }
-            if (state.saveRequested.exchange(false) || now - savedAt >= 5000) {
-                checkpoint(state);
-                savedAt = now;
-            }
-        }
-        if (prefetch.job.valid()) prefetch.job.wait();
-        if (SUCCEEDED(com)) CoUninitialize();
-    });
-
     const uint64_t revision = st.authRevision;
     postTask([this, revision] { refreshAccount(revision, 1, true); });
     return true;
@@ -520,9 +418,7 @@ void RadioEngine::stop() {
     if (!st.running.exchange(false)) return;
     st.playGen.fetch_add(1);
     st.qCv.notify_all();
-    if (st.monitor.joinable()) st.monitor.join();
     if (st.worker.joinable()) st.worker.join();
-    if (st.useAudio) checkpoint(st);
     if (st.useAudio) st.audio.shutdown();
     log("NetEaseRadio engine stopped.");
     if (st.profileLock != INVALID_HANDLE_VALUE) {
@@ -533,11 +429,21 @@ void RadioEngine::stop() {
 
 void RadioEngine::workerLoop() {
     auto& st = S();
+    Prefetch prefetch;
     while (true) {
+        bool schedule = false;
+        if (st.useAudio) {
+            std::lock_guard<std::mutex> lock(st.mu);
+            schedule = st.autoStart && st.audioLoaded && !st.userPaused && !st.frozen &&
+                st.config.playMode != MODE_SINGLE_LOOP && st.queue.size() > 1 &&
+                st.playGen != prefetch.attempted;
+        }
         std::function<void()> fn;
         {
             std::unique_lock<std::mutex> lk(st.qMu);
-            st.qCv.wait(lk, [&]() { return !st.running.load() || !st.tasks.empty(); });
+            const auto ready = [&] { return !st.running.load() || !st.tasks.empty(); };
+            if (schedule) st.qCv.wait_for(lk, prefetch.delay(st.playGen.load()), ready);
+            else st.qCv.wait(lk, ready);
             if (!st.running.load()) {
                 while (!st.tasks.empty()) st.tasks.pop();
                 break;
@@ -549,8 +455,12 @@ void RadioEngine::workerLoop() {
         }
         if (fn) {
             try { fn(); } catch (...) {}
+        } else {
+            try { prefetch.poll(st, clockMs()); }
+            catch (...) { /* A failed optimization must not stop playback. */ }
         }
     }
+    if (prefetch.job.valid()) prefetch.job.wait();
 }
 
 void RadioEngine::loadConfig() {
@@ -579,7 +489,6 @@ void RadioEngine::loadConfig() {
         else if (k == "pause_on_exit") c.pauseOnExit = (v != "0" && v != "false");
         else if (k == "live_radio") c.liveRadio = (v != "0" && v != "false");
         else if (k == "owner") c.owner = _strtoi64(v.c_str(), nullptr, 10);
-        else if (k == "selection") c.selection = _strtoui64(v.c_str(), nullptr, 10);
         else if (k == "first_track") c.firstTrack = _strtoi64(v.c_str(), nullptr, 10);
         else if (k == "station_language" && (v == "zh-CN" || v == "zh-TW" || v == "en")) c.stationLanguage = v;
         else if (k == "web_port") { int p = atoi(v.c_str()); if (p >= 1024 && p <= 65000) c.webPort = p; }
@@ -599,7 +508,6 @@ bool RadioEngine::saveConfig(const Config& c) {
         << "live_radio=" << (c.liveRadio ? 1 : 0) << "\r\n"
         << "station_language=" << c.stationLanguage << "\r\n"
         << "owner=" << c.owner << "\r\n"
-        << "selection=" << c.selection << "\r\n"
         << "first_track=" << c.firstTrack << "\r\n"
         << "web_port=" << c.webPort << "\r\n"
         << "last_playlist_id=" << c.lastPlaylistId << "\r\n";
@@ -631,10 +539,6 @@ void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
         capturePosition(st);
         settle(st, now);
         const bool wasFrozen = st.frozen;
-        if (frozen && !wasFrozen && st.started) {
-            st.saveRequested = true;
-            st.qCv.notify_all();
-        }
         st.frozen = frozen;
         st.audible = audible;
         st.autoStart = audible && automatic;
@@ -868,7 +772,7 @@ void RadioEngine::loadPlaylistSync(const std::string& playlistId, bool autoPlay,
         if (!st.running || request != st.playlistRequest) return;
         if (!st.inGame && request != 1 && (playlistId != st.config.lastPlaylistId || !st.config.owner)) {
             auto next = st.config; next.lastPlaylistId = playlistId;
-            next.owner = st.account.uid; next.firstTrack = 0; ++next.selection;
+            next.owner = st.account.uid; next.firstTrack = 0;
             if (!saveConfig(next)) { st.loading = false; st.statusHint = "保存歌单失败"; return; }
             st.config = next;
         }
@@ -879,18 +783,24 @@ void RadioEngine::loadPlaylistSync(const std::string& playlistId, bool autoPlay,
         st.queueOwner = st.account.uid;
         st.currentPlaylistId = playlistId;
         st.currentPlaylistName = plName;
-        int first = 0;
-        if (st.config.playMode == MODE_SHUFFLE)
-            first = std::uniform_int_distribution<int>(0, int(st.queue.size()) - 1)(st.rng);
-        if (st.config.firstTrack && st.config.lastPlaylistId == playlistId) {
-            auto picked = std::find_if(st.queue.begin(), st.queue.end(), [&](const Track& t){ return t.id == st.config.firstTrack; });
-            if (picked != st.queue.end()) first = int(picked - st.queue.begin());
+        // Pick the cursor once, not on every tune or save-game reload.
+        const bool initialGameQueue = st.inGame && request == 1;
+        Cursor start{0,0};
+        bool pinned = false;
+        if (st.config.firstTrack > 0 && st.config.lastPlaylistId == playlistId && playlistId != "fm") {
+            const auto picked = std::find_if(st.queue.begin(), st.queue.end(), [&](const Track& t) {
+                return t.id == st.config.firstTrack;
+            });
+            pinned = picked != st.queue.end();
+            if (pinned) start = {int(picked - st.queue.begin()), 0};
         }
-        selectTrack(st, first);
-        st.order.reset(int(st.queue.size()), first, st.rng());
+        if (!pinned && initialGameQueue && playlistId != "fm") start = randomLaunch(st.queue, st.rng);
+        selectTrack(st, start.index);
+        st.offsetMs = start.offset;
+        if (st.config.playMode == MODE_SHUFFLE) st.order.reset(int(st.queue.size()), start.index, st.rng());
+        else st.order = {};
         st.config.lastPlaylistId = playlistId;
         if (request == 1 || !st.inGame) {
-            if (st.inGame) restore(st);
             autoPlay = st.autoStart && !st.userPaused;
         }
         if (pausedDuringLoad) { st.userPaused = true; autoPlay = false; }
@@ -912,7 +822,8 @@ bool RadioEngine::playTrackAt(int index) {
         if (!st.inGame) {
             Config next = st.config;
             next.owner = st.account.uid; next.firstTrack = st.queue[index].id;
-            next.lastPlaylistId = st.currentPlaylistId; ++next.selection;
+            if (st.currentPlaylistId == "fm") return false;
+            next.lastPlaylistId = st.currentPlaylistId;
             if (!saveConfig(next)) return false;
             st.config = next; st.currentIndex = index;
             st.statusHint = "已保存起始曲目"; return true;
@@ -927,6 +838,18 @@ bool RadioEngine::playTrackAt(int index) {
     return true;
 }
 
+bool RadioEngine::clearFirstTrack() {
+    auto& st = S();
+    std::lock_guard<std::mutex> lk(st.mu);
+    if (st.inGame || st.loading || !st.account.loggedIn || st.currentPlaylistId.empty()) return false;
+    auto next = st.config;
+    next.firstTrack = 0;
+    if (!saveConfig(next)) return false;
+    st.config = next;
+    st.statusHint = "下次启动时将随机选择播出时间点";
+    return true;
+}
+
 bool RadioEngine::playSingleTrack(const Track& t) {
     if (t.id <= 0) return false;
     auto& st = S();
@@ -934,7 +857,7 @@ bool RadioEngine::playSingleTrack(const Track& t) {
     if (!st.account.loggedIn || st.inGame) return false;
     Config next = st.config;
     next.owner = st.account.uid; next.firstTrack = t.id;
-    next.lastPlaylistId = "song:" + std::to_string(t.id); ++next.selection;
+    next.lastPlaylistId = "song:" + std::to_string(t.id);
     if (!saveConfig(next)) return false;
     ++st.playlistRequest; st.loading = false;
     st.currentPlaylistId = next.lastPlaylistId; st.currentPlaylistName = "搜索选曲";
@@ -1154,7 +1077,6 @@ bool RadioEngine::updateConfig(const Config& cfg) {
         std::lock_guard<std::mutex> lk(st.mu);
         saved.lastPlaylistId = st.config.lastPlaylistId;
         saved.owner = st.config.owner;
-        saved.selection = st.config.selection;
         saved.firstTrack = st.config.firstTrack;
         saved.playMode = std::clamp(saved.playMode, 0, 2);
         if (!st.inGame && !saveConfig(saved)) return false;
@@ -1176,6 +1098,16 @@ void RadioEngine::setPlayMode(int mode) {
     Config c = getConfig();
     c.playMode = std::max(0, std::min(2, mode));
     updateConfig(c);
+}
+
+// Wheel metadata does not need the Web snapshot, account, config or decoder position.
+bool RadioEngine::nowPlaying(std::string& title, std::string& artist) {
+    auto& st = S();
+    std::lock_guard<std::mutex> lock(st.mu);
+    if (!st.audible || !st.audioLoaded || st.seekOnResume || st.currentIndex < 0 || !st.audio.isPlaying()) return false;
+    const auto& t = st.queue[st.currentIndex];
+    title = t.title; artist = t.artist;
+    return true;
 }
 
 Snapshot RadioEngine::getSnapshot() {

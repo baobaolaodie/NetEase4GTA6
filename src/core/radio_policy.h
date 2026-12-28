@@ -12,8 +12,26 @@ struct Cursor {
     int64_t offset;
 };
 
-// Regenerate a round from its seed so previous/next, elapsed time and restart
-// share one sequence. Only the first two slots may change at a round boundary;
+// Random launch samples a point on the playlist timeline, not a shuffle order.
+// A partial timeline has no well-defined length: give each entry the same chance at 0.
+inline Cursor randomLaunch(const std::vector<Track>& queue, std::mt19937& rng) {
+    if (queue.empty()) return {-1, 0};
+    int64_t total = 0;
+    for (const auto& track : queue) {
+        if (track.durationMs <= 0 || track.durationMs > INT64_MAX - total)
+            return {std::uniform_int_distribution<int>(0, int(queue.size()) - 1)(rng), 0};
+        total += track.durationMs;
+    }
+    auto point = std::uniform_int_distribution<int64_t>(0, total - 1)(rng);
+    for (size_t index = 0; index < queue.size(); ++index) {
+        if (point < queue[index].durationMs) return {int(index), point};
+        point -= queue[index].durationMs;
+    }
+    return {0, 0};
+}
+
+// One in-memory sequence for elapsed time and navigation within a session.
+// Only the first two slots may change at a round boundary;
 // the previous last slot is therefore independent of earlier rounds.
 struct PlayOrder {
     uint32_t seed = 0;

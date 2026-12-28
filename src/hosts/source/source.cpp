@@ -42,11 +42,16 @@ int ner_station_language() { return language; }
 
 void ner_vehicle(int inCar, int tuned, int frozen, int continuing) {
     if (!active) return;
+    const bool before = carry;
+    static bool wasFrozen = false;
     if (!frozen) carry = inCar ? tuned != 0 : carry && !pauseOnExit && continuing;
+    if (carry == before && wasFrozen == (frozen != 0)) return;
+    wasFrozen = frozen != 0;
     try {
         radio::RadioEngine::instance().setReception(carry && !frozen, true, frozen != 0);
     } catch (...) {
         carry = false;
+        wasFrozen = true;
         radio::RadioEngine::instance().setReception(false, false, true);
     }
 }
@@ -63,10 +68,10 @@ int ner_track(char* title, uint32_t titleSize, char* artist, uint32_t artistSize
     if (artist && artistSize) *artist = 0;
     if (!active) return 0;
     try {
-        const auto state = radio::RadioEngine::instance().getSnapshot();
-        if (!state.playing || !state.hasTrack) return 0;
-        copyField(title, titleSize, state.currentTrack.title);
-        copyField(artist, artistSize, state.currentTrack.artist);
+        std::string name, singer;
+        if (!radio::RadioEngine::instance().nowPlaying(name, singer)) return 0;
+        copyField(title, titleSize, name);
+        copyField(artist, artistSize, singer);
         return 1;
     } catch (...) { return 0; }
 }
