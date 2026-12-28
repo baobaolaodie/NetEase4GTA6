@@ -209,12 +209,21 @@ bool NetEaseApi::postForm(const std::wstring& path, const std::string& formBody,
         if (cancelled) WinHttpSetTimeouts(hSess, 3000, 3000, 3000, 3000);
         else WinHttpSetTimeouts(hSess, 5000, 5000, 10000, 12000);
 
+#ifdef NER_FIXTURE_HTTP
+        wchar_t port[6]{};
+        const auto len = GetEnvironmentVariableW(L"NER_OFFLINE_TEST_PORT",port,6);
+        if (!len || len >= 6 || _wtoi(port) < 1024 || _wtoi(port) > 65535) return false;
+        WinHttpGuard hConn(WinHttpConnect(hSess,L"127.0.0.1",INTERNET_PORT(_wtoi(port)),0));
+        if (!hConn) return false;
+        WinHttpGuard hReq(WinHttpOpenRequest(hConn,L"POST",path.c_str(),nullptr,nullptr,WINHTTP_DEFAULT_ACCEPT_TYPES,0));
+#else
         WinHttpGuard hConn(WinHttpConnect(hSess, L"music.163.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
         if (!hConn) continue;
 
         WinHttpGuard hReq(WinHttpOpenRequest(hConn, L"POST", path.c_str(), nullptr,
                                              L"https://music.163.com/", WINHTTP_DEFAULT_ACCEPT_TYPES,
                                              WINHTTP_FLAG_SECURE));
+#endif
         if (!hReq) continue;
 
         DWORD disableCookies = WINHTTP_DISABLE_COOKIES;
@@ -284,7 +293,7 @@ bool NetEaseApi::qrCreateKey(std::string& outKey, std::string& outErr) {
     try {
         auto j = json::parse(body);
         if (j.value("code", 0) != 200 || !j.contains("unikey")) {
-            outErr = "获取二维码 key 失败: " + body.substr(0, 120);
+            outErr = "获取二维码失败，请稍后重试";
             return false;
         }
         outKey = j["unikey"].get<std::string>();
@@ -306,9 +315,9 @@ QrCheckResult NetEaseApi::qrCheck(const std::string& key, std::vector<std::strin
     try {
         auto j = json::parse(body);
         res.code = j.value("code", 0);
-        res.message = j.value("message", std::string());
-        res.nickname = j.value("nickname", std::string());
-        res.avatarUrl = j.value("avatarUrl", std::string());
+        res.message = textField(j, "message");
+        res.nickname = textField(j, "nickname");
+        res.avatarUrl = textField(j, "avatarUrl");
         if (res.avatarUrl.rfind("http://", 0) == 0) res.avatarUrl = "https://" + res.avatarUrl.substr(7);
         if (res.code == 803 && !outSetCookies.empty()) {
             mergeSetCookies(outSetCookies);
@@ -323,19 +332,24 @@ QrCheckResult NetEaseApi::qrCheck(const std::string& key, std::vector<std::strin
 AccountInfo NetEaseApi::getAccount() {
     AccountInfo acc;
     std::string body, err;
-    if (!postForm(L"/api/w/nuser/account/get", "dummy=1", body, nullptr, &err)) return acc;
+    if (!postForm(L"/api/w/nuser/account/get", "dummy=1", body, nullptr, &err)) {
+        acc.unavailable = err != "网易云接口返回 HTTP 401" && err != "网易云接口返回 HTTP 403";
+        return acc;
+    }
     try {
-        auto j = json::parse(body);
-        if (j.value("code", 0) == 200 && j.contains("profile") && j["profile"].is_object()) {
+        const auto j = json::parse(body);
+        const int status = j.value("code", 0);
+        acc.unavailable = status != 200 && status != 301 && status != 401 && status != 403;
+        if (status == 200 && j.contains("profile") && j["profile"].is_object()) {
             const auto& prof = j["profile"];
-            acc.uid = prof.value("userId", static_cast<int64_t>(0));
-            acc.nickname = prof.value("nickname", std::string());
-            acc.avatarUrl = prof.value("avatarUrl", std::string());
+            acc.uid = prof.value("userId", int64_t(0));
+            acc.nickname = textField(prof, "nickname");
+            acc.avatarUrl = textField(prof, "avatarUrl");
             if (acc.avatarUrl.rfind("http://", 0) == 0) acc.avatarUrl = "https://" + acc.avatarUrl.substr(7);
-            acc.vipType = prof.value("vipType", 0);
-            acc.loggedIn = (acc.uid > 0 && !acc.nickname.empty());
+            if (prof.contains("vipType") && prof["vipType"].is_number_integer()) acc.vipType = prof["vipType"].get<int>();
+            acc.loggedIn = acc.uid > 0;
         }
-    } catch (...) {}
+    } catch (...) { acc.unavailable = true; }
     return acc;
 }
 
@@ -351,10 +365,10 @@ std::vector<Playlist> NetEaseApi::getUserPlaylists(int64_t uid) {
                 if (!p.is_object()) continue;
                 Playlist pl;
                 pl.id = std::to_string(p.value("id", static_cast<int64_t>(0)));
-                pl.name = p.value("name", std::string());
-                pl.coverUrl = p.value("coverImgUrl", std::string());
+                pl.name = textField(p, "name");
+                pl.coverUrl = textField(p, "coverImgUrl");
                 if (pl.coverUrl.rfind("http://", 0) == 0) pl.coverUrl = "https://" + pl.coverUrl.substr(7);
-                pl.trackCount = p.value("trackCount", 0);
+                if (p.contains("trackCount") && p["trackCount"].is_number_integer()) pl.trackCount = p["trackCount"].get<int>();
                 if (pl.id != "0" && !pl.name.empty()) list.push_back(std::move(pl));
             }
         }
@@ -367,6 +381,16 @@ bool NetEaseApi::getPlaylistTracks(const std::string& playlistId, std::string& o
     outErr.clear();
     outName.clear();
     std::string body;
+    if (playlistId.rfind("song:", 0) == 0) {
+        const auto id = playlistId.substr(5);
+        if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos) return false;
+        if (!postForm(L"/api/v3/song/detail", "c=" + urlEncode("[{\"id\":" + id + "}]"), body, nullptr, &outErr)) return false;
+        const auto response = json::parse(body, nullptr, false);
+        if (!response.contains("songs") || !response["songs"].is_array() || response["songs"].empty()) return false;
+        Track song = parseTrackObject(response["songs"][0]);
+        if (song.id <= 0 || std::to_string(song.id) != id) return false;
+        outName = "搜索选曲"; outTracks.push_back(std::move(song)); return true;
+    }
     if (!postForm(L"/api/v6/playlist/detail", "id=" + urlEncode(playlistId) + "&n=200&s=0", body, nullptr, &outErr)) return false;
     return detail::parsePlaylist(body, [this](const std::string& ids, std::string& response) {
         return postForm(L"/api/v3/song/detail", "c=" + urlEncode(ids), response);

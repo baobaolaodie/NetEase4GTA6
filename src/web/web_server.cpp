@@ -120,6 +120,7 @@ void sendResponse(SOCKET sock, int code, const char* statusText, const char* con
         << "Content-Type: " << contentType << "\r\n"
         << "Content-Length: " << body.size() << "\r\n"
         << "Cache-Control: no-store\r\n"
+        << "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
         << "Connection: close\r\n\r\n";
     auto writeAll = [sock](const std::string& data) {
         for (size_t sent = 0; sent < data.size();) {
@@ -309,6 +310,29 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
     }
     std::string body = req.substr(headerEnd + 4, contentLen);
 
+    // Only the browser on our own loopback origin can change this profile.
+    const std::string host = "127.0.0.1:" + std::to_string(boundPort.load());
+    const std::string origin = "http://" + host;
+    std::istringstream fields(req.substr(firstLineEnd+2, headerEnd-firstLineEnd-2));
+    bool validHost = false, isJson = false;
+    std::string field;
+    while (std::getline(fields,field)) {
+        if (!field.empty() && field.back() == '\r') field.pop_back();
+        const auto colon = field.find(':');
+        if (colon == std::string::npos) return;
+        auto name = field.substr(0,colon);
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        const auto pos = field.find_first_not_of(" \t",colon+1);
+        auto value = pos == std::string::npos ? std::string{} : field.substr(pos);
+        if (name == "host") { if (validHost || value != host) return; validHost = true; }
+        if (name == "origin" && value != origin) return;
+        if (name == "sec-fetch-site" && value == "cross-site") return;
+        if (name == "content-type") isJson = value.substr(0,value.find(';')) == "application/json";
+    }
+    if (!validHost || (method == "POST" && !isJson)) return;
+    auto reply = [&](const json& data) {
+        sendResponse(sock,200,"OK","application/json; charset=utf-8",data.dump());
+    };
     auto& eng = RadioEngine::instance();
 
     if (method == "GET" && (path == "/" || path == "/index.html")) {
@@ -330,63 +354,36 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
         QrCheckResult r = eng.qrCheck(key);
         json j = {{"code", r.code}, {"message", r.message}, {"nickname", r.nickname}, {"avatarUrl", r.avatarUrl}};
         sendResponse(sock, 200, "OK", "application/json; charset=utf-8", j.dump());
-    } else if (method == "POST" && path == "/api/cookie") {
-        try {
-            auto jb = json::parse(body);
-            std::string err;
-            bool ok = eng.setRawCookie(jb.value("cookie", std::string()), err);
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", json{{"ok", ok}, {"error", err}}.dump());
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false,"error":"JSON 格式错误"})");
-        }
     } else if (method == "POST" && path == "/api/logout") {
-        eng.logout();
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
+        reply({{"ok",eng.logout()}});
+    } else if (method == "POST" && path == "/api/account/refresh") {
+        eng.refreshAccountAsync(); reply({{"ok",true}});
     } else if (method == "GET" && path == "/api/state") {
-        Snapshot s = eng.getSnapshot();
-        json j = {
-            {"playing", s.playing},
-            {"paused", s.paused},
-            {"loading", s.loading},
-            {"hasTrack", s.hasTrack},
-            {"currentTrack", trackToJson(s.currentTrack)},
-            {"currentIndex", s.currentIndex},
-            {"queueSize", s.queueSize},
-            {"currentPlaylistId", s.currentPlaylistId},
-            {"currentPlaylistName", s.currentPlaylistName},
-            {"posMs", s.posMs},
-            {"durMs", s.durMs},
-            {"statusHint", s.statusHint},
-            {"inCar", s.inCar},
-            {"gameRadioText", s.gameRadioText},
-#ifdef NER_GAME_HOST
-            {"nativeMixer", true},
-#endif
-            {"activeWebPort", s.activeWebPort},
-            {"account", {
-                {"loggedIn", s.account.loggedIn},
-                {"uid", s.account.uid},
-                {"nickname", s.account.nickname},
-                {"avatarUrl", s.account.avatarUrl},
-                {"vipType", s.account.vipType},
-            }},
-            {"config", {
-                {"enabled", s.config.enabled},
-                {"triggerMode", s.config.triggerMode},
-                {"playMode", s.config.playMode},
-                {"quality", s.config.quality},
-                {"volume", s.config.volume},
-                {"pauseOnExit", s.config.pauseOnExit},
-                {"liveRadio", s.config.liveRadio},
-                {"vehicleVolume", s.config.vehicleVolume},
-                {"wheelTrack", s.config.wheelTrack},
-                {"padMode", s.config.padMode},
-                {"cardMode", s.config.cardMode},
-                {"cardPos", s.config.cardPos},
-                {"cardSize", s.config.cardSize},
-            }}
-        };
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", j.dump());
+        const auto s = eng.getSnapshot();
+        reply({{"authState",s.authState},{"statusHint",s.statusHint},{"loading",s.loading},
+            {"account",{{"loggedIn",s.account.loggedIn},{"nickname",s.account.nickname}}},
+            {"currentPlaylistId",s.currentPlaylistId},{"currentPlaylistName",s.currentPlaylistName},
+            {"currentIndex",s.currentIndex},{"queueSize",s.queueSize},
+            {"config",{{"playMode",s.config.playMode},{"quality",s.config.quality},
+                       {"stationLanguage",s.config.stationLanguage},{"pauseOnExit",s.config.pauseOnExit},
+                       {"liveRadio",s.config.liveRadio},{"lastPlaylistId",s.config.lastPlaylistId}}}});
+    } else if (method == "POST" && path == "/api/config") {
+        const auto data = json::parse(body,nullptr,false);
+        if (!data.is_object()) {reply({{"ok",false}});return;}
+        try {
+            auto cfg = eng.getConfig();
+            cfg.playMode = data.value("playMode",cfg.playMode);
+            cfg.quality = data.value("quality",cfg.quality);
+            cfg.liveRadio = data.value("liveRadio",cfg.liveRadio);
+            cfg.pauseOnExit = data.value("pauseOnExit",cfg.pauseOnExit);
+            cfg.stationLanguage = data.value("stationLanguage",cfg.stationLanguage);
+            const auto& lang = cfg.stationLanguage;
+            const bool valid = (lang=="auto" || lang=="zh-CN" || lang=="zh-TW" || lang=="en") &&
+                cfg.playMode>=0 && cfg.playMode<=2 && cfg.quality>=0 && cfg.quality<=2;
+            reply({{"ok",valid && eng.updateConfig(cfg)}});
+        } catch (...) {reply({{"ok",false}});}
+    } else if (!eng.getSnapshot().account.loggedIn) {
+        reply({{"ok",false},{"error","请先登录"}});
     } else if (method == "GET" && path == "/api/playlists") {
         auto pls = eng.getPlaylists();
         json arr = json::array();
@@ -402,13 +399,13 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
         json j = {{"currentIndex", s.currentIndex}, {"tracks", arr}};
         sendResponse(sock, 200, "OK", "application/json; charset=utf-8", j.dump());
     } else if (method == "POST" && path == "/api/playlist/load") {
-        try {
-            auto jb = json::parse(body);
-            eng.loadPlaylistAsync(jb.value("id", std::string("3778678")), jb.value("play", true));
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false})");
-        }
+        const auto data = json::parse(body,nullptr,false);
+        if (!data.contains("id") || !data["id"].is_string()) { reply({{"ok",false}}); return; }
+        const auto id = data["id"].get<std::string>();
+        const auto lists = eng.getPlaylists();
+        const bool valid = std::any_of(lists.begin(),lists.end(),[&](const Playlist& p){return p.id==id;});
+        if (valid) eng.loadPlaylistAsync(id,false);
+        reply({{"ok",valid}});
     } else if (method == "GET" && path == "/api/search") {
         std::string q = queryParam(query, "q");
         std::string err;
@@ -417,97 +414,16 @@ void handleClient(SOCKET sock, const std::atomic<bool>& stopping) {
         for (const auto& t : tracks) arr.push_back(trackToJson(t));
         sendResponse(sock, 200, "OK", "application/json; charset=utf-8", json{{"ok", err.empty()}, {"error", err}, {"tracks", arr}}.dump());
     } else if (method == "POST" && path == "/api/track/select") {
+        const auto data = json::parse(body,nullptr,false);
+        reply({{"ok",data.contains("index") && data["index"].is_number_integer() && eng.playTrackAt(data["index"].get<int>())}});
+    } else if (method == "POST" && path == "/api/track/select-single") {
         try {
-            auto jb = json::parse(body);
-            eng.playTrackAt(jb.value("index", 0));
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false})");
-        }
-    } else if (method == "POST" && path == "/api/track/play") {
-        try {
-            auto jb = json::parse(body);
-            Track t;
-            t.id = jb.value("id", static_cast<int64_t>(0));
-            t.title = jb.value("title", std::string());
-            t.artist = jb.value("artist", std::string());
-            t.album = jb.value("album", std::string());
-            t.coverUrl = jb.value("coverUrl", std::string());
-            t.durationMs = jb.value("durationMs", static_cast<int64_t>(0));
-            if (t.id > 0) eng.playSingleTrack(t);
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false})");
-        }
-    } else if (method == "POST" && path == "/api/play") {
-        eng.play();
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-    } else if (method == "POST" && path == "/api/pause") {
-        eng.pause();
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-    } else if (method == "POST" && path == "/api/toggle") {
-        eng.togglePlayPause();
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-    } else if (method == "POST" && path == "/api/next") {
-        eng.next(false);
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-    } else if (method == "POST" && path == "/api/prev") {
-        eng.prev();
-        sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-    } else if (method == "POST" && path == "/api/volume") {
-        try {
-            auto jb = json::parse(body);
-            eng.setVolume(jb.value("volume", 70));
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false})");
-        }
-    } else if (method == "POST" && path == "/api/config") {
-        try {
-            auto jb = json::parse(body);
-            Config c = eng.getConfig();
-            if (jb.contains("enabled")) c.enabled = jb["enabled"].get<bool>();
-            if (jb.contains("triggerMode")) {
-                const int mode = jb["triggerMode"].get<int>();
-                if (mode >= TRIG_RADIO_OFF && mode <= TRIG_MANUAL_ONLY) c.triggerMode = mode;
-            }
-            if (jb.contains("pauseOnExit")) c.pauseOnExit = jb["pauseOnExit"].get<bool>();
-            if (jb.contains("liveRadio")) c.liveRadio = jb["liveRadio"].get<bool>();
-            if (jb.contains("vehicleVolume")) c.vehicleVolume = jb["vehicleVolume"].get<bool>();
-            if (jb.contains("wheelTrack")) c.wheelTrack = jb["wheelTrack"].get<bool>();
-            // These indexes also select fixed-size label tables in the in-game menu.
-            auto setting = [&](const char* key, int& value, int lo, int hi) {
-                if (jb.contains(key)) value = std::clamp(jb[key].get<int>(), lo, hi);
-            };
-            setting("playMode", c.playMode, 0, 2);
-            setting("quality", c.quality, 0, 2);
-            setting("padMode", c.padMode, 0, 2);
-            setting("cardMode", c.cardMode, 0, 2);
-            setting("cardPos", c.cardPos, 0, 5);
-            setting("cardSize", c.cardSize, 50, 200);
-            eng.updateConfig(c);
-            sendResponse(sock, 200, "OK", "application/json; charset=utf-8", R"({"ok":true})");
-        } catch (...) {
-            sendResponse(sock, 400, "Bad Request", "application/json; charset=utf-8", R"({"ok":false})");
-        }
-    } else if (method == "GET" && path == "/api/cover") {
-        Snapshot s = eng.getSnapshot();
-        std::string data;
-        if (!s.artPath.empty()) {
-            HANDLE h = CreateFileW(wideFromUtf8(s.artPath).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                DWORD sz = GetFileSize(h, nullptr);
-                if (sz > 0 && sz < (4u << 20)) {
-                    data.resize(sz);
-                    DWORD rd = 0;
-                    if (ReadFile(h, &data[0], sz, &rd, nullptr)) data.resize(rd);
-                    else data.clear();
-                }
-                CloseHandle(h);
-            }
-        }
-        if (data.empty()) sendResponse(sock, 404, "Not Found", "text/plain", "no cover");
-        else sendResponse(sock, 200, "OK", "image/png", data);
+            const auto data = json::parse(body);
+            Track t; t.id = data.at("id").get<int64_t>();
+            t.title = data.at("title").get<std::string>();
+            t.artist = data.value("artist",std::string{});
+            reply({{"ok",eng.playSingleTrack(t)}});
+        } catch (...) { reply({{"ok",false}}); }
     } else {
         sendResponse(sock, 404, "Not Found", "text/plain; charset=utf-8", "Not Found");
     }

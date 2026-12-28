@@ -1,9 +1,11 @@
-// Link the real engine and MFPlay; this file replaces all network operations.
+// Link the real engine and PCM decoder; all external requests use local fixtures.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include "netease_api.h"
 #include <atomic>
+#include <thread>
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -230,9 +232,9 @@ void restart() {
 }
 
 void saveShuffle() {
+    require(engine.getConfig().playMode == radio::MODE_SHUFFLE, "missing desktop shuffle selection");
     engine.setReception(true, true);
     playing(0);
-    engine.setPlayMode(radio::MODE_SHUFFLE);
     engine.next();
     until("shuffle", [](const radio::Snapshot& s){ return s.currentIndex != 0 && s.playing; });
     engine.pause();
@@ -266,9 +268,11 @@ std::wstring wideFromUtf8(const std::string& s) {
     if(n) MultiByteToWideChar(CP_UTF8,0,s.c_str(),int(s.size()),&out[0],n);
     return out;
 }
-void NetEaseApi::setCookie(const std::string&) {}
-std::string NetEaseApi::getCookie() const {return {};}
-AccountInfo NetEaseApi::getAccount() { return {}; }
+void NetEaseApi::setCookie(const std::string& s) { cookie_ = s; }
+std::string NetEaseApi::getCookie() const {return cookie_;}
+AccountInfo NetEaseApi::getAccount() {
+    AccountInfo acc; acc.loggedIn = cookie_ == "MUSIC_U=fixture"; acc.uid = acc.loggedIn ? 52 : 0; return acc;
+}
 bool NetEaseApi::qrCreateKey(std::string&,std::string&) {return false;}
 QrCheckResult NetEaseApi::qrCheck(const std::string&,std::vector<std::string>&){return {};}
 std::vector<Playlist> NetEaseApi::getUserPlaylists(int64_t) { return {}; }
@@ -326,7 +330,17 @@ int main(int argc, char** argv) {
     root.resize(root.find_last_of(L"\\/") + 1);
     engine.setFreezeQuery([](){ return freezeSignal.load(); });
     earlyTune = scenario == "early";
-    engine.start(radio::utf8FromWide(root) + profile, true, true);
+    if (!engine.start(radio::utf8FromWide(root) + profile, true, true)) return 3;
+    std::atomic<bool> done{false};
+    std::thread consumer([&] {
+        float block[960];
+        auto at = std::chrono::steady_clock::now();
+        while (!done) {
+            engine.readPcm(block,480);
+            at += std::chrono::milliseconds(10);
+            std::this_thread::sleep_until(at);
+        }
+    });
     try {
         if (earlyTune) {
             until("playlist gate missing", [](const radio::Snapshot&){ return held.load(); });
@@ -349,14 +363,14 @@ int main(int argc, char** argv) {
             require(s.currentIndex == 0 && s.posMs == 0 && !s.playing, "invalid state was used");
             puts("PASS: invalid or mismatched restart state ignored");
         } else throw std::runtime_error("unknown scenario");
-        engine.stop();
+        done=true; consumer.join(); engine.stop();
         return 0;
     } catch (const std::exception& ex) {
         releaseGate=true;
         auto s=engine.getSnapshot();
         fprintf(stderr,"FAIL: %s (index=%d, playing=%d, loading=%d, pos=%lld, lookups=%d, copies=%d, status=%s)\n",
                 ex.what(),s.currentIndex,s.playing,s.loading,(long long)s.posMs,lookups.load(),copies.load(),s.statusHint.c_str());
-        engine.stop();
+        done=true; consumer.join(); engine.stop();
         return 1;
     }
 }

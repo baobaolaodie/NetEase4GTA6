@@ -42,13 +42,18 @@ int wmain(int argc, wchar_t** argv) {
         assert(ended == uint64_t(i) && count > 67400 && count < 77000);
     }
     ended = 0;
-    // Constant unequal channels catch silent decoders, swapped channels and missed gain.
-    // Never route this test signal to a sound device.
-    player.setVolume(50);
-    player.setVehicleGain(0.5f);
+    // Verify unity gain and channel order across a full ring wrap.
     assert(player.loadAndPlay(argv[4], true, 0, 99));
-    assert(pull());
-    assert(std::abs(buffer[0] - 0.0625f) < 1e-5f && std::abs(buffer[1] + 0.125f) < 1e-5f);
+    unsigned verified = 0;
+    while (verified < 25000) {
+        const auto n = pull();
+        assert(n);
+        for (unsigned i=0; i<n; ++i) {
+            assert(std::abs(buffer[2*i] - 0.25f) < 1e-5f);
+            assert(std::abs(buffer[2*i+1] + 0.5f) < 1e-5f);
+        }
+        verified += n;
+    }
     assert(player.loadAndPlay(argv[1], true, 0, 100));
     assert(pull() && std::abs(buffer[0]) < 1e-5f && std::abs(buffer[1]) < 1e-5f);
     player.setAudible(false);

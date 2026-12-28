@@ -255,7 +255,7 @@ fn start_up() -> Result<(), String> { unsafe {
         return Err("another copy is active".into());
     }
     INSTANCE = handle;
-    log("NetEaseRadio native 0.1.0: waiting for supported game (1.0.2.1)");
+    log("NetEaseRadio native 0.2.0: waiting for supported game (1.0.2.1)");
     let mut found = None;
     for _ in 0..180 {
         if let Some((base, size)) = find_image() {
@@ -269,6 +269,7 @@ fn start_up() -> Result<(), String> { unsafe {
     let r = wait_ready(base).ok_or("radio unavailable")?;
     IMAGE.store(base, Ordering::Release);
     let before = game::wheel_count(r);
+    netease::start_source()?;
     let clone = setup::prepare_station(r)?;
     silence::install(base,clone)?;
     let label = clone + setup::NAME_OFF;
@@ -279,11 +280,10 @@ fn start_up() -> Result<(), String> { unsafe {
     if game::radio_object(base) != r || game::wheel_count(r) != before {
         return Err("game radio changed during startup".into());
     }
-    netease::start_source()?;
     setup::publish_station(r,clone)?;
     let icon_status = icon::vi_icon_install(std::ptr::null());
     log(&format!("native wheel {before} -> {}; icon status {icon_status}; mixer installed",game::wheel_count(r)));
-    netease::run(base,clone,label,icon_status)
+    netease::run(base,clone,icon_status)
 } }
 
 // The loader owns this DLL for the entire process. Never join workers from DllMain.

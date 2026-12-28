@@ -1,4 +1,3 @@
-// 独立桌面控制台 (NetEaseRadioWeb.exe)：可在不开游戏时提前打开网页扫码登录网易云、保存 Cookie 并试听选歌。
 // 使用 --dir 指定独立数据目录；同一个目录不要同时启动多个实例。
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,8 +25,7 @@ BOOL WINAPI onCtrl(DWORD) {
     return TRUE;
 }
 }
-
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCtrlHandler(onCtrl, TRUE);
 
@@ -36,10 +34,11 @@ int main(int argc, char** argv) {
     bool openBrowser = true;
     int selfTestSecs = 0;
     for (int i = 1; i < argc; ++i) {
-        std::string a = argv[i];
-        if (a == "--no-browser") openBrowser = false;
-        else if (a == "--dir" && i + 1 < argc) dataDir = argv[++i];
-        else if (a == "--selftest" && i + 1 < argc) selfTestSecs = atoi(argv[++i]);
+        std::wstring arg = argv[i];
+        if (arg == L"--no-browser") openBrowser = false;
+        else if (arg == L"--dir" && i+1 < argc) dataDir = radio::utf8FromWide(argv[++i]);
+        else if (arg == L"--selftest" && i+1 < argc) selfTestSecs = _wtoi(argv[++i]);
+        else return 3;
     }
     if (dataDir.empty()) {
         wchar_t exePath[MAX_PATH]{};
@@ -50,24 +49,21 @@ int main(int argc, char** argv) {
     }
 
     auto& eng = radio::RadioEngine::instance();
-    eng.start(dataDir, true);
+    if (!eng.start(dataDir, false, false)) {
+        fputs("配置目录不可写或正被使用。请先关闭游戏或另一控制台。\n", stderr);
+        return 2;
+    }
     int port = radio::WebServer::instance().start(eng.getConfig().webPort);
     if (port <= 0) {
-        printf("[错误] 无法启动本地网页服务（端口 16380-16389 均被占用）。\n");
+        fputs("无法启动本地网页服务，请检查端口是否被占用。\n", stderr);
         eng.stop();
         return 1;
     }
 
     std::string url = "http://127.0.0.1:" + std::to_string(port);
-    printf("============================================================\n");
-    printf("  GTA VI 网易云车载电台 · 独立网页扫码登录控制台\n");
-    printf("============================================================\n");
-    printf("  网页地址: %s\n", url.c_str());
-    printf("  数据目录: %s\n", eng.dataDir().c_str());
-    printf("  Cookie  : %scookie.txt\n", eng.dataDir().c_str());
-    printf("\n  扫码登录并保存 Cookie 后，关闭本窗口再启动游戏即可！\n");
-    printf("  (按 Ctrl+C 或直接关闭窗口退出)\n");
-    printf("============================================================\n");
+    puts("网易云车载电台 · 游戏外配置工具");
+    printf("%s\n", url.c_str());
+    puts("保存好歌单和设置后，先关闭本窗口，再进入游戏。按 Ctrl+C 退出。");
     fflush(stdout);
 
     if (openBrowser) {

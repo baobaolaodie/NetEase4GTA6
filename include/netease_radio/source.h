@@ -13,15 +13,12 @@
 extern "C" {
 #endif
 
-// Absolute, writable, dedicated UTF-8 profile directory. Returns the loopback port or zero.
+// Exclusive UTF-8 profile directory. Returns 1 on success.
 // Call once per module instance. Never call start/stop from DllMain.
 NER_API int ner_start(const char* profile);
-// The vehicle host, not the web UI, owns this gate. Defaults to silent.
-NER_API void ner_reception(int selected, int frozen);
+NER_API int ner_station_language(void);
 // Only the game control thread updates vehicle state. Never tune the vehicle here.
 NER_API void ner_vehicle(int in_car, int tuned, int frozen, int continuing);
-NER_API int ner_selected(void);
-NER_API void ner_command(int code); // 1 toggle, 2 next, 3 previous
 // Single audio consumer. 48 kHz float stereo; unfilled frames are zeroed.
 NER_API uint32_t ner_read(float* stereo, uint32_t frames);
 // Control thread only. UTF-8, zero-terminated. Returns 0 when no song is playing.

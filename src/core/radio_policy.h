@@ -7,28 +7,6 @@
 
 namespace radio {
 
-// A selected station may survive switching the receiver off. Unknown is not on.
-enum class Receiver { Unknown, Off, On };
-
-struct Tuning {
-    bool ready = false;
-    bool inCar = false;
-    bool hasRadio = false;
-    bool selected = false;
-    bool retuning = false;
-    Receiver power = Receiver::Unknown;
-};
-
-inline bool wantsStation(const Config& cfg, const Tuning& t, bool previouslyActive) {
-    if (!cfg.enabled || !t.ready) return false;
-    if (cfg.triggerMode == TRIG_MANUAL_ONLY) return true;
-    if (!t.inCar) return previouslyActive && !cfg.pauseOnExit;
-    if (cfg.triggerMode == TRIG_ANY_VEHICLE) return true;
-    if (!t.hasRadio || t.retuning) return false;
-    if (cfg.triggerMode == TRIG_RADIO_OFF) return t.power == Receiver::Off;
-    return t.selected && t.power == Receiver::On;
-}
-
 struct Cursor {
     int index;
     int64_t offset;

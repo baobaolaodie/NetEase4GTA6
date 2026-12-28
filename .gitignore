@@ -15,6 +15,9 @@
 *.log
 *.ini
 cookie.txt
+cookie.txt.tmp
+config.ini.tmp
+profile.lock
 playback.state*
 cache/
 __pycache__/

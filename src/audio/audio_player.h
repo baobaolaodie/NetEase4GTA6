@@ -7,7 +7,7 @@
 
 namespace radio {
 
-// One backend per target: local playback or decoded stereo PCM, never both.
+// Raw stereo PCM only. The vehicle mixer owns volume.
 class AudioPlayer {
 public:
     AudioPlayer();
@@ -22,21 +22,14 @@ public:
     void play();
     void pause();
     void stop();
-    void setVolume(int pct);
-    void setVehicleGain(float gain);
 
     bool isPlaying() const;
     bool isPaused() const;
     int64_t getPositionMs() const;
     int64_t getDurationMs() const;
 
-#ifdef NER_PCM_SOURCE
     uint32_t readPcm(float* output, uint32_t frames);
     bool decodeFailed() const;
-#endif
-    bool needsArtwork() const;
-    bool buildCoverAndBg(const std::wstring& rawImagePath, const std::wstring& outCoverPng, const std::wstring& outBgPng);
-    const char* iconPath(int idx) const;  // 0=play, 1=pause, 2=prev, 3=next
 
 private:
     struct Impl;

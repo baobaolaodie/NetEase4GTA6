@@ -6,31 +6,7 @@
 using namespace radio;
 
 int main() {
-    Config cfg;
-    Tuning t{true, true, true, true, false, Receiver::On};
-    assert(cfg.liveRadio && cfg.triggerMode == TRIG_NATIVE && wantsStation(cfg, t, false));
-    cfg.pauseOnExit = false;
-    t.power = Receiver::Off;
-    assert(!wantsStation(cfg, t, true));
-    t.power = Receiver::Unknown;
-    assert(!wantsStation(cfg, t, true));
-    t.power = Receiver::On;
-    t.retuning = true;
-    assert(!wantsStation(cfg, t, true));
-    t.retuning = false;
-    t.selected = false;
-    assert(!wantsStation(cfg, t, true));
-    t.inCar = false;
-    assert(wantsStation(cfg, t, true) && !wantsStation(cfg, t, false));
-    cfg.pauseOnExit = true;
-    assert(!wantsStation(cfg, t, true));
-    cfg.triggerMode = TRIG_RADIO_OFF;
-    t.inCar = true;
-    t.power = Receiver::Off;
-    assert(wantsStation(cfg, t, false));
-    cfg.enabled = false;
-    assert(!wantsStation(cfg, t, true));
-
+    assert(Config{}.liveRadio && Config{}.pauseOnExit);
     std::vector<Track> tracks(3);
     tracks[0].durationMs = 180000;
     tracks[1].durationMs = 210000;
@@ -96,5 +72,5 @@ int main() {
     tracks[1].durationMs = 0;
     cursor = clock(MODE_LIST_LOOP, 98000);
     assert(cursor.index == 1 && cursor.offset == 0);
-    puts("PASS: native reception, power, retune, exit, legacy, live clock, shuffle, FM");
+    puts("PASS: live clock, shuffle and FM");
 }

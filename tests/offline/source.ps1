@@ -1,9 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path 'build/source' ([guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Set-Content -Encoding Ascii -LiteralPath ($dir+'/config.ini') -Value @(
-    'trigger_mode=1','live_radio=1','volume=50','last_playlist_id=900029','web_port=49538'
-)
 foreach ($s in @('short.flac', 'mono.wav', 'stereo.mp3', 'long.flac')) {
     $rate = if ($s -like '*.flac') {44100} else {48000}
     $layout = if ($s -eq 'mono.wav') {'mono'} else {'stereo'}
@@ -15,5 +12,3 @@ foreach ($s in @('short.flac', 'mono.wav', 'stereo.mp3', 'long.flac')) {
 if ($LASTEXITCODE) { throw "Level fixture generation failed" }
 & ./build/x64/pcm.exe "$dir/short.flac" "$dir/mono.wav" "$dir/stereo.mp3" "$dir/levels.wav"
 if ($LASTEXITCODE) { throw "PCM test failed: $LASTEXITCODE" }
-& ./build/x64/source_test.exe (Resolve-Path -LiteralPath $dir).Path
-if ($LASTEXITCODE) { throw "DLL integration failed: $LASTEXITCODE" }

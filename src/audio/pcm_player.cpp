@@ -59,8 +59,6 @@ struct AudioPlayer::Impl {
     bool audible = false, running = false, eof = false, failed = false;
     uint64_t revision = 0, generation = 0;
     int64_t start = 0, length = 0, consumed = 0;
-    int volume = 70;
-    float gain = 1.0f;
     std::wstring path;
 
     void reset(int64_t offset) {
@@ -181,10 +179,9 @@ uint32_t AudioPlayer::readPcm(float* out, uint32_t frames) {
     std::unique_lock<std::mutex> lock(s.mu, std::try_to_lock);
     if (!lock || !s.running || !s.audible || !s.queued) return 0;
     const auto n = std::min(frames, s.queued);
-    const float gain = s.gain * s.volume / 100.0f;
     for (uint32_t i = 0; i < n; ++i) {
-        out[i*2] = s.pcm[s.head*2] * gain;
-        out[i*2+1] = s.pcm[s.head*2+1] * gain;
+        out[i*2] = s.pcm[s.head*2];
+        out[i*2+1] = s.pcm[s.head*2+1];
         if (++s.head == Capacity) s.head = 0;
     }
     s.queued -= n; s.consumed += n;
@@ -210,8 +207,6 @@ void AudioPlayer::stop() {
     std::lock_guard<std::mutex> lock(impl_->mu);
     impl_->running = false; impl_->path.clear(); impl_->reset(0);
 }
-void AudioPlayer::setVolume(int pct) { std::lock_guard<std::mutex> lock(impl_->mu); impl_->volume = std::clamp(pct, 0, 100); }
-void AudioPlayer::setVehicleGain(float gain) { std::lock_guard<std::mutex> lock(impl_->mu); impl_->gain = gain; }
 bool AudioPlayer::isPlaying() const { std::lock_guard<std::mutex> lock(impl_->mu); return impl_->running && impl_->consumed > 0; }
 bool AudioPlayer::isPaused() const { std::lock_guard<std::mutex> lock(impl_->mu); return !impl_->path.empty() && !impl_->running && !impl_->failed; }
 int64_t AudioPlayer::getPositionMs() const {
@@ -221,7 +216,4 @@ int64_t AudioPlayer::getDurationMs() const { std::lock_guard<std::mutex> lock(im
 bool AudioPlayer::decodeFailed() const {
     std::lock_guard<std::mutex> lock(impl_->mu); return impl_->failed;
 }
-bool AudioPlayer::needsArtwork() const { return false; }
-bool AudioPlayer::buildCoverAndBg(const std::wstring&, const std::wstring&, const std::wstring&) { return false; }
-const char* AudioPlayer::iconPath(int) const { return ""; }
 }  // namespace radio
