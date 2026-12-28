@@ -34,6 +34,11 @@ function Invoke-Scenario([string]$id, [string]$scenario) {
     if ($LASTEXITCODE) { throw "Scenario $scenario failed: $LASTEXITCODE" }
 }
 
+$interrupted = New-TestProfile
+Invoke-Scenario $interrupted noStop
+Invoke-Scenario (New-TestProfile) pausedAway
+Invoke-Scenario $interrupted restart
+
 $cursor = New-TestProfile
 Invoke-Scenario $cursor exercise
 # Run independent cases while the first process is closed; ensure a measurable gap.

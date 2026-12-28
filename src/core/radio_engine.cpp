@@ -131,6 +131,7 @@ struct EngineState {
     bool autoStart = false;
     bool (*freezeQuery)() = nullptr;
     std::thread monitor;
+    std::atomic<bool> saveRequested{false};
     std::string resumeData;
     std::string statusHint = "正在初始化...";
     int activeWebPort = 16380;
@@ -431,6 +432,7 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
         st.inGame = inGame;
         st.audible = false;
         st.autoStart = false;
+        st.saveRequested = false;
         st.authState = "checking";
         st.qrKey.clear();
         ++st.authRevision;
@@ -482,7 +484,7 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
     st.playlistRequest = 1;
     st.worker = std::thread([this]() { this->workerLoop(); });
 
-    // Script fibers stop ticking inside the pause menu. Never wait for HTTP to mute.
+    // All profile writes stay on the monitor, never on the mixer or in DllMain.
     if (startAudio) st.monitor = std::thread([this]() {
         auto& state = S();
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -490,13 +492,16 @@ bool RadioEngine::start(const std::string& dataDirIn, bool startAudio, bool inGa
         auto savedAt = clockMs();
         while (state.running) {
             std::unique_lock<std::mutex> lock(state.qMu);
-            if (state.qCv.wait_for(lock, std::chrono::milliseconds(100), [&] { return !state.running; })) break;
+            state.qCv.wait_for(lock, std::chrono::milliseconds(100), [&] {
+                return !state.running || state.saveRequested.load();
+            });
+            if (!state.running) break;
             lock.unlock();
             if (state.freezeQuery && state.freezeQuery()) setReception(false, false, true);
             const auto now = clockMs();
             try { prefetch.poll(state, now); }
             catch (...) { /* Speculation is optional even under resource pressure. */ }
-            if (now - savedAt >= 5000) {
+            if (state.saveRequested.exchange(false) || now - savedAt >= 5000) {
                 checkpoint(state);
                 savedAt = now;
             }
@@ -614,6 +619,7 @@ void RadioEngine::loadCookieFile() {
 void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
     auto& st = S();
     bool resume = false;
+    if (frozen) audible = false;
     {
         std::lock_guard<std::mutex> lk(st.mu);
         const bool becameAutomatic = audible && automatic && !st.autoStart;
@@ -625,6 +631,10 @@ void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
         capturePosition(st);
         settle(st, now);
         const bool wasFrozen = st.frozen;
+        if (frozen && !wasFrozen && st.started) {
+            st.saveRequested = true;
+            st.qCv.notify_all();
+        }
         st.frozen = frozen;
         st.audible = audible;
         st.autoStart = audible && automatic;

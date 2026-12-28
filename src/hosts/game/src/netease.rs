@@ -2,6 +2,7 @@
 //! Only this module talks to the C++ engine. No desktop capture, mute hacks, or second queue.
 use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use crate::{game, icon, inject, log, songs};
+use crate::session_clock::{SessionClock, Phase};
 #[cfg(feature = "offline")]
 use crate::setup;
 
@@ -30,7 +31,7 @@ pub extern "C" fn test_station_policy() -> i32 {
         && s.tick(2,true,false) && !s.tick(2,false,false) && !s.tick(0,false,false)
         && !s.tick(3,true,true) && !s.tick(3,true,false) && s.tick(3,true,false);
     let preserved = unsafe { setup::test_registry() };
-    (preserved && valid && songs::joaat("netease_radio") == setup::RC_HASH
+    (crate::session_clock::check() && preserved && valid && songs::joaat("netease_radio") == setup::RC_HASH
         && songs::joaat("netease_station_name") == setup::NAME_KEY
         && clean("静音~n~测试\n\0".as_bytes()) == "静音 n 测试") as i32
 }
@@ -78,7 +79,8 @@ pub unsafe fn start_source() -> Result<(), String> {
     Ok(())
 }
 
-pub unsafe fn run(base: usize, station: usize, mut icon_status: u32) -> Result<(), String> {
+pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: SessionClock) -> Result<(), String> {
+    let mut last_phase = None;
     let mut state = Reception::default();
     let mut previous = (String::new(),String::new());
     let mut hits = 0;
@@ -87,19 +89,33 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32) -> Result<(
     let mut seen_block = false;
     let mut round = 0u64;
     while !crate::QUIT.load(Ordering::Relaxed) {
+        let mut phase = clock.phase();
+        // The radio and its vehicle may be torn down during a reload. Never query them then.
+        let r = if phase == Phase::Running { game::radio_object(base) } else { 0 };
+        if phase == Phase::Running && r == 0 { phase = Phase::Unavailable; }
+        if last_phase != Some(phase) {
+            if phase != Phase::Running {
+                ner_vehicle(0, 0, 1, 0);
+                if phase != Phase::Paused { state = Reception::default(); last_sound = None; }
+            }
+            log(&format!("radio clock: {phase:?}"));
+            last_phase = Some(phase);
+        }
+        if phase != Phase::Running {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
         if round%20 == 0 && round < 2400 && matches!(icon_status,1|2|8) {
             icon_status = icon::vi_icon_install(std::ptr::null());
         }
         if icon_status == 0 && round%2 == 0 { icon::keep(base); }
-        let r = game::radio_object(base);
-        let frozen = r == 0;
-        let car = if frozen { 0 } else { game::rq(r + game::O_PLAYER_VEH) };
+        let car = game::rq(r + game::O_PLAYER_VEH);
         let tuned = car != 0 && game::radio_on(r) && game::player_station(base,r) == station;
-        let active = state.tick(car, tuned, frozen);
+        let active = state.tick(car, tuned, false);
         let now_hits = inject::HITS.load(Ordering::Relaxed);
         if hits != now_hits { hits = now_hits; last_sound = Some(Instant::now()); }
         let tail = last_sound.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
-        ner_vehicle((car != 0) as i32, active as i32, frozen as i32, tail as i32);
+        ner_vehicle((car != 0) as i32, active as i32, 0, tail as i32);
         if active != last_active {
             last_active = active;
             log(if active { "tuned to NetEase" } else { "left NetEase or frozen" });

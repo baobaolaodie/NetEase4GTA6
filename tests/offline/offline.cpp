@@ -7,6 +7,7 @@
 #include <thread>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -209,6 +210,48 @@ void checkClockAndShuffle() {
     puts("PASS: shuffle navigation omits unplayed burst targets");
 }
 
+// Only the two running intervals should advance the off-air programme.
+void checkPausedAway() {
+    engine.setReception(true,true);
+    auto heard = playing(0, 100);
+    away(false, 250);
+    const auto frozenAt = GetTickCount64();
+    engine.setReception(false,true,true);
+    const auto saved = radio::wideFromUtf8(engine.dataDir()+"playback.state");
+    until("no checkpoint on freeze", [&](const radio::Snapshot&) {
+        return GetFileAttributesW(saved.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }, 1500);
+    const auto delay = GetTickCount64()-frozenAt;
+    const auto paused = engine.getSnapshot();
+    require(paused.currentIndex==0 && paused.posMs >= heard.posMs+210, "active time before pause lost");
+    // No script frames arrive while paused; the background save interval must not restart time.
+    Sleep(5300);
+    const auto still = engine.getSnapshot();
+    require(!still.playing && still.currentIndex==0 && still.posMs==paused.posMs, "off-air time advanced while frozen");
+    away(true, 300); // loading after the menu: no intervening resume
+    away(false, 250);
+    engine.setReception(true,true);
+    auto back = playing(0, int(paused.posMs)+200);
+    require(back.posMs < paused.posMs+600 && lookups == 1, "wrong tune or redownload after pause");
+    printf("PASS: away %lld -> paused %lld -> still %lld -> resumed %lld ms; checkpoint observed at %llu ms\n",
+        (long long)heard.posMs,(long long)paused.posMs,(long long)still.posMs,(long long)back.posMs,delay);
+}
+
+// Simulate a runtime ending the process without a plugin shutdown callback.
+void leaveWithoutStop() {
+    engine.setReception(true,true);
+    engine.playTrackAt(4);
+    playing(4, 1550);
+    engine.setReception(false,true,true);
+    const auto file = radio::wideFromUtf8(engine.dataDir()+"playback.state");
+    until("freeze was not saved", [&](const radio::Snapshot&) {
+        return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }, 1500);
+    puts("PASS: leaving test process without RadioEngine::stop after pause checkpoint");
+    fflush(stdout);
+    std::_Exit(0);
+}
+
 void exerciseAndSave() {
     checkNaturalEndAndBurst();
     checkPauses();
@@ -355,6 +398,8 @@ int main(int argc, char** argv) {
             require(lookups == 1, "double load on first tune");
             puts("PASS: tuned before playlist arrival");
         } else if (scenario == "exercise") exerciseAndSave();
+        else if (scenario == "pausedAway") checkPausedAway();
+        else if (scenario == "noStop") leaveWithoutStop();
         else if (scenario == "restart") restart();
         else if (scenario == "saveShuffle") saveShuffle();
         else if (scenario == "resumeShuffle") resumeShuffle();

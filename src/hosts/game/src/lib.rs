@@ -10,6 +10,7 @@ use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess};
 use windows_sys::Win32::{Foundation::{BOOL,HINSTANCE,TRUE},System::{SystemServices::{DLL_PROCESS_ATTACH,DLL_PROCESS_DETACH},Threading::CreateThread}};
 
 mod game;
+mod session_clock;
 mod hook;
 mod setup;
 pub mod probe;
@@ -264,7 +265,8 @@ fn start_up() -> Result<(), String> { unsafe {
         }
         if !nap(1) { return Ok(()); }
     }
-    let (base, _) = found.ok_or("game not found")?;
+    let (base, size) = found.ok_or("game not found")?;
+    let clock = session_clock::SessionClock::bind(base,size).ok_or("game clock unavailable")?;
     BUILD_OK.store(true, Ordering::Release);
     let r = wait_ready(base).ok_or("radio unavailable")?;
     IMAGE.store(base, Ordering::Release);
@@ -283,7 +285,7 @@ fn start_up() -> Result<(), String> { unsafe {
     setup::publish_station(r,clone)?;
     let icon_status = icon::vi_icon_install(std::ptr::null());
     log(&format!("native wheel {before} -> {}; icon status {icon_status}; mixer installed",game::wheel_count(r)));
-    netease::run(base,clone,icon_status)
+    netease::run(base,clone,icon_status,clock)
 } }
 
 // The loader owns this DLL for the entire process. Never join workers from DllMain.
