@@ -1,6 +1,6 @@
 # 贡献者公约行为准则
 
-[English](CODE_OF_CONDUCT-en.md)
+中文 · [English](CODE_OF_CONDUCT-en.md)
 
 本文为 Contributor Covenant 2.1 的中文译本；英文原文见 [CODE_OF_CONDUCT-en.md](CODE_OF_CONDUCT-en.md)，如有歧义以英文原文为准。
 

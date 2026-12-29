@@ -1,6 +1,6 @@
 # Contributing
 
-[简体中文](CONTRIBUTING.md)
+English · [简体中文](CONTRIBUTING.md)
 
 Thanks for helping improve NetEase Radio for GTA VI. Please read the [Code of Conduct](CODE_OF_CONDUCT-en.md) before participating. For security vulnerabilities, do not open a public issue; report them privately as described in the [Security Policy](SECURITY-en.md).
 

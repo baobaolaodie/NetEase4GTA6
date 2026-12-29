@@ -1,6 +1,6 @@
 # Security Policy
 
-[简体中文](SECURITY.md)
+English · [简体中文](SECURITY.md)
 
 ## Reporting a vulnerability
 
