@@ -84,7 +84,7 @@ flowchart LR
 - 若工具链不在默认位置，给脚本传 `-ToolchainRoot <目录>`（包含 `VC` 与 `SDK` 子目录），或设置环境变量 `NER_TOOLCHAIN_ROOT`。
 - `-Offline` 仅在 Cargo 依赖已缓存时使用；`build-game.ps1` 会把 `CARGO_HOME` 设为 `build/cargo`、`CARGO_TARGET_DIR` 设为 `build/rust`，并设置 `-C target-feature=+crt-static`。
 - 构建输出：`out/x64/NetEaseRadioWeb.exe` 与 `out/native/NetEaseRadio.dll`。`build-game.ps1` 在链接后会检查 DLL 的系统依赖与导入表，禁止出现 ViceHook、VISE、MFPlay、VC 运行库、网络监听或全局按键类导入。
-- `build.ps1 -Test` 与 `build-game.ps1 -Test` 需要能运行 `python.exe` 与 `ffmpeg.exe`。
+- `build.ps1 -Test` 需要能运行 `python.exe` 与 `ffmpeg.exe`；`build-game.ps1 -Test` 需要 `ffmpeg.exe`。
 
 ## 测试
 
@@ -171,7 +171,7 @@ flowchart LR
 
 ## 已知限制与未覆盖项
 
-- 实机只验证过 GTA VI 1.0.2.1 + VODKA 0.9.1 单人环境；其他游戏版本、加载器、多人环境与任务脚本均未测试。
+- 实机只验证过 GTA VI 1.0.2.1 + VODKA 0.9.1 单人环境；其他游戏版本、加载器、多人环境与任务脚本均未测试，不保证可用。
 - 自动选台过滤基于已确认的随机选台入口，无法证明覆盖所有剧情脚本；显式按名称指定电台的情况也不能与玩家手选区分。
 - 首次选台、同曲切回与暂停恢复的端到端计时仍不完整；`test_shared_audio` 的偶发失败根因未定位；长时网络中断与其它模组并存场景未系统测试。
 - 本地网页接口是内部回环协议，不是面向其他程序调用的公共 API。

@@ -1,6 +1,6 @@
 # Contributor Covenant Code of Conduct
 
-[简体中文](CODE_OF_CONDUCT.md)
+English · [简体中文](CODE_OF_CONDUCT.md)
 
 This is the English original of Contributor Covenant 2.1. A Chinese translation is available at [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 

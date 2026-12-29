@@ -1,6 +1,6 @@
 # 贡献指南
 
-[English](CONTRIBUTING-en.md)
+中文 · [English](CONTRIBUTING-en.md)
 
 感谢你愿意改进 GTA VI 网易云车载电台。参与前请阅读[行为准则](CODE_OF_CONDUCT.md)；发现安全漏洞时不要开公开 issue，请按[安全策略](SECURITY.md)私下报告。
 

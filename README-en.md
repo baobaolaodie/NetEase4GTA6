@@ -145,7 +145,7 @@ Remove account names, track URLs, and local user names before sharing logs.
 ## Known issues
 
 - The first station selection waits for the audio URL, whole-track download, and decoding; switching back and resuming from pause can also take several seconds. Version 0.2.0 does not stream while downloading.
-- In-game verification was done only with single-player GTA VI 1.0.2.1 and VODKA 0.9.1; other game versions, loaders, or multiplayer environments have not been tested.
+- In-game verification was done only with single-player GTA VI 1.0.2.1 and VODKA 0.9.1; other game versions, loaders, or multiplayer environments have not been tested and are not guaranteed to work.
 - Whether a track can play depends on account permissions, copyright, region, and network connectivity; a track listed in a playlist is not guaranteed to be playable.
 
 Latency measurements, future improvements, and other issues or suggestions are tracked in [GitHub Issues](https://github.com/baobaolaodie/gta6-netease-radio-native/issues); this release makes no promise about timing or outcome.
@@ -165,7 +165,7 @@ The guides under `docs/` and the web configuration UI are currently in Chinese.
 <!-- readme-skill:begin development-contributing -->
 ## Development and contributing
 
-Environment, build, and test commands are in the [development guide](docs/development.md). See the [contributing guide](CONTRIBUTING.md) ([English](CONTRIBUTING-en.md)) for the contribution workflow and code conventions; report security issues privately as described in the [security policy](SECURITY.md) ([English](SECURITY-en.md)); follow the [code of conduct](CODE_OF_CONDUCT.md) ([English](CODE_OF_CONDUCT-en.md)) when participating.
+Environment, build, and test commands are in the [development guide](docs/development.md) (Chinese). See the [contributing guide](CONTRIBUTING-en.md) ([中文](CONTRIBUTING.md)) for the contribution workflow and code conventions; report security issues privately as described in the [security policy](SECURITY-en.md) ([中文](SECURITY.md)); follow the [code of conduct](CODE_OF_CONDUCT-en.md) ([中文](CODE_OF_CONDUCT.md)) when participating.
 <!-- readme-skill:end development-contributing -->
 
 <!-- readme-skill:begin license-acknowledgements -->

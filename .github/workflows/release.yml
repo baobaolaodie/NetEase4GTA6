@@ -67,7 +67,7 @@ jobs:
           New-Item -ItemType Directory -Force "$stage/mods/NetEaseRadio", "$stage/docs" | Out-Null
           Copy-Item out/native/NetEaseRadio.dll "$stage/mods/"
           Copy-Item out/x64/NetEaseRadioWeb.exe "$stage/mods/NetEaseRadio/"
-          $files = @('README.md','README-en.md','CHANGELOG.md','LICENSE','docs/usage.md','docs/troubleshooting.md','docs/development.md','docs/images/radio-wheel.png','docs/images/web-console.png')
+          $files = @('README.md','README-en.md','CHANGELOG.md','LICENSE','docs/usage.md','docs/troubleshooting.md','docs/development.md')
           foreach ($f in $files) {
             if (-not (Test-Path $f)) { throw "missing release file: $f" }
             $dest = Join-Path $stage $f
