@@ -29,7 +29,7 @@
 | --- | --- | --- |
 | `NetEaseRadio.dll` | VODKA 的 `mods\` 文件夹 | 游戏内电台模组 |
 | `NetEaseRadioWeb.exe` | `mods\NetEaseRadio\` | 游戏外配置工具，同时是默认数据目录 |
-| `docs\`、`README.md`、`README-en.md`、`CHANGELOG.md`、`LICENSE` | 解压目录 | 文档与许可 |
+| `docs\`、`README.md`、`README-en.md`、`CHANGELOG.md`、`LICENSE` | 解压目录 | 文档、截图与许可 |
 | `SHA256SUMS.txt` | 解压目录 | 文件校验值 |
 
 在解压目录中可以核对两个程序文件：
@@ -87,7 +87,7 @@ flowchart LR
 - 游戏通过 VODKA 加载 `NetEaseRadio.dll` 后注册一个独立电台，不会替换原版电台。
 - 桌面工具与游戏共用 `mods\NetEaseRadio\` 数据目录，通过其中的配置、登录凭据与会话缓存协作；两者不能同时运行。
 - 选中电台后，游戏按混音器的取音需求驱动引擎：获取音频地址、把整曲下载到缓存、用 Media Foundation 解码为 48 kHz 立体声 PCM，再交给游戏混音。
-- 节目时间按混音器实际取用的 PCM 推进；离开电台时按设置处理时间，自然换曲前预取下一首。缓存只保留当前曲与预取曲，切到其他歌曲时会重新下载。
+- 节目时间按混音器实际取用的 PCM 推进；离开电台时按设置处理时间，自然换曲前预取下一首。缓存只保留当前曲与预取曲，切到缓存之外的歌曲时需要重新下载。
 
 ## 文件与日志
 

@@ -25,6 +25,9 @@ docs/
   usage.md
   troubleshooting.md
   development.md
+  images/
+    radio-wheel.png
+    web-console.png
 README.md
 README-en.md
 CHANGELOG.md

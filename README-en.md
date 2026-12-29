@@ -29,7 +29,7 @@ Pick songs before you get in the car, then listen to NetEase Cloud Music from th
 | --- | --- | --- |
 | `NetEaseRadio.dll` | VODKA `mods\` folder | In-game radio mod |
 | `NetEaseRadioWeb.exe` | `mods\NetEaseRadio\` | Out-of-game setup tool and default data directory |
-| `docs\`, `README.md`, `README-en.md`, `CHANGELOG.md`, `LICENSE` | Extracted package root | Documentation and license |
+| `docs\`, `README.md`, `README-en.md`, `CHANGELOG.md`, `LICENSE` | Extracted package root | Documentation, screenshots, and license |
 | `SHA256SUMS.txt` | Extracted package root | File checksums |
 
 From the extracted package root, you can verify the two program files:
@@ -87,7 +87,7 @@ Pausing or loading inside the game always freezes program time.
 - When VODKA loads `NetEaseRadio.dll`, the mod registers its own station without replacing any native station.
 - The setup tool and the game share the `mods\NetEaseRadio\` data directory for configuration, login credentials, and session cache; they cannot run at the same time.
 - After you select the station, the game's mixer demand drives the engine: it fetches the audio URL, downloads the whole track into the cache, decodes it with Media Foundation into 48 kHz stereo PCM, and supplies it to the game mixer.
-- Program time advances with the PCM frames the mixer actually consumes; when you leave the station, time is handled according to your setting, and the next track is prefetched before a natural transition. Only the current and prefetched tracks are cached, so switching to other tracks downloads them again.
+- Program time advances with the PCM frames the mixer actually consumes; when you leave the station, time is handled according to your setting, and the next track is prefetched before a natural transition. Only the current and prefetched tracks are cached, so switching to tracks outside the cache downloads them again.
 
 ## Files and logs
 

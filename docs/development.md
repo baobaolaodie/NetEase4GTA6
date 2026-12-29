@@ -142,6 +142,8 @@ LICENSE
 docs/usage.md
 docs/troubleshooting.md
 docs/development.md
+docs/images/radio-wheel.png
+docs/images/web-console.png
 SHA256SUMS.txt
 ```
 
