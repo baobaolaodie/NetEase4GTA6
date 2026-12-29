@@ -151,7 +151,7 @@ flowchart LR
   - `docs/images/radio-wheel.png`、`docs/images/web-console.png`
   - `SHA256SUMS.txt`
 
-- 打包后从 CHANGELOG 对应版本段（到下一个二级标题为止）生成 Release 说明，创建草稿 Release；发布由维护者在 GitHub 上手动确认。`SHA256SUMS.txt` 由打包时计算，不包含它自身。
+- 打包后先取 CHANGELOG 对应版本段（到下一个二级标题为止），再调用 GitHub 的 generate-notes 取得 `What's Changed / New Contributors / Full Changelog`，用 `---` 分隔拼成 Release 说明并写入草稿 Release；发布由维护者在 GitHub 上手动确认。`SHA256SUMS.txt` 由打包时计算，不包含它自身。
 - 发布前确认：`README.md` 与 `README-en.md` 结构一致、`check_docs.py` 通过、`LICENSE` 与第三方声明完整、工作树与历史中没有凭据或隐私信息。
 
 ## 第三方组件与参考资料
