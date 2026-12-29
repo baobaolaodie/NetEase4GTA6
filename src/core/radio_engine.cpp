@@ -555,7 +555,7 @@ void RadioEngine::loadCookieFile() {
     }
 }
 
-void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
+void RadioEngine::setReception(bool audible, bool automatic, bool frozen, uint64_t inactiveMs) {
     auto& st = S();
     bool resume = false;
     if (frozen) audible = false;
@@ -578,7 +578,8 @@ void RadioEngine::setReception(bool audible, bool automatic, bool frozen) {
             ++st.playGen;
             st.loading = false;
             if (st.useAudio) st.audio.setAudible(false);
-            armClock(st, now);
+            const auto awayAt = now > inactiveMs ? now - inactiveMs : 0;
+            armClock(st, awayAt);
         } else {
             if (st.useAudio) st.audio.setAudible(true);
             resume = !st.userPaused && (automatic || (wasFrozen && st.started));
@@ -911,7 +912,17 @@ void RadioEngine::startTrackSync(uint64_t gen, int hopCount) {
     Track track;
     int quality;
     NextAudio prepared;
-    const auto cancelled = [&] { return !st.running || st.playGen != gen; };
+    const auto preparationStart = std::chrono::steady_clock::now();
+    std::atomic<bool> cancelLogged{false};
+    const auto cancelled = [&] {
+        const bool value = !st.running || st.playGen != gen;
+        if (value && !cancelLogged.exchange(true)) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - preparationStart).count();
+            log("Audio preparation superseded after " + std::to_string(elapsed) + " ms");
+        }
+        return value;
+    };
     {
         std::lock_guard<std::mutex> lk(st.mu);
         if (!st.running || gen != st.playGen || !st.audible || st.userPaused || st.currentIndex < 0) return;

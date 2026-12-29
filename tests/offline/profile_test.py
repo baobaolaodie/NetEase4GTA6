@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory(dir="build") as temp, ThreadingHTTPServer(("127
     consume("transfer")
     assert (folder/"transfer.bin").read_bytes() == bytes(range(256)) * 256 + b"!"
     print("PASS: multi-buffer download, final byte and oversized file removal")
+    calls.clear()
     with console("../../out/x64/NetEaseRadioWeb.exe"):
         assert api("api/state")["authState"]=="missing" and not cookie.exists()
         page=api("",raw=True)

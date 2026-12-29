@@ -94,7 +94,7 @@ public:
     std::string cacheDir() const;
     void log(const std::string& msg);
 
-    void setReception(bool audible, bool automatic, bool frozen = false);
+    void setReception(bool audible, bool automatic, bool frozen = false, uint64_t inactiveMs = 0);
     void setActiveWebPort(int port);
 
     // Account & QR login

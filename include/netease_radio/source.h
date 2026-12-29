@@ -18,7 +18,7 @@ extern "C" {
 NER_API int ner_start(const char* profile);
 NER_API int ner_station_language(void);
 // Control thread only. Mixer demand is independent of the player being in a car.
-NER_API void ner_reception(int requested, int frozen);
+NER_API void ner_reception(int requested, int frozen, uint32_t idle_ms);
 // Single audio consumer. 48 kHz float stereo; unfilled frames are zeroed.
 NER_API uint32_t ner_read(float* stereo, uint32_t frames);
 // Control thread only. UTF-8, zero-terminated. Returns 0 when no song is playing.

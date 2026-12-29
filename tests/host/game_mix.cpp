@@ -54,13 +54,13 @@ int wmain(int argc, wchar_t** argv) {
         if (before.durMs - before.posMs <= 500) {
             // At the tail, consume the remaining partial block and expect natural advance.
             const auto next = "静音" + std::to_string((before.currentIndex + 1) % before.queueSize);
-            ner_reception(1,0); pull(next.c_str());
+            ner_reception(1,0,0); pull(next.c_str());
         } else {
-            ner_reception(1,0); pull(title.c_str());
-            ner_reception(0,0); silent();
+            ner_reception(1,0,0); pull(title.c_str());
+            ner_reception(0,0,0); silent();
             const auto position = engine.getSnapshot().posMs;
             Sleep(100);
-            ner_reception(1,0); pull(title.c_str());
+            ner_reception(1,0,0); pull(title.c_str());
             assert(engine.getSnapshot().posMs - position < 50);
         }
         ner_stop();
@@ -68,16 +68,16 @@ int wmain(int argc, wchar_t** argv) {
                before.currentIndex, (long long)before.posMs);
         return 0;
     }
-    silent(); ner_reception(1,0); pull("静音0");
+    silent(); ner_reception(1,0,0); pull("静音0");
     assert(test_shared_audio());
     puts("PASS: two receivers share one nonzero stereo block and advance once");
-    ner_reception(1,1); silent();
-    ner_reception(0,0); silent();
-    ner_reception(1,0); pull("静音0");
-    ner_reception(0,0); silent();
+    ner_reception(1,1,0); silent();
+    ner_reception(0,0,0); silent();
+    ner_reception(1,0,0); pull("静音0");
+    ner_reception(0,0,0); silent();
     Sleep(500); // No receiver, then the game requests our station again.
-    ner_reception(1,0); pull("静音0");
-    ner_reception(0,0); silent();
+    ner_reception(1,0,0); pull("静音0");
+    ner_reception(0,0,0); silent();
     ner_stop(); silent();
     assert(!GetModuleHandleW(L"ViceHook.dll") && !GetModuleHandleW(L"MFPlay.dll"));
     puts("PASS: registry, raw L/R/mono, freeze, mixer demand resumes after gap, UTF-8, mute");

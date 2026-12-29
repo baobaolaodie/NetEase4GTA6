@@ -224,9 +224,21 @@ void checkPausedAway() {
         (long long)heard.posMs,(long long)paused.posMs,(long long)still.posMs,(long long)back.posMs);
 }
 
+void checkDebouncedAwayClock() {
+    const int priorLookups = lookups.load();
+    const auto before = playing(6, 300).posMs;
+    engine.setReception(false, true, false, 250);
+    Sleep(300);
+    engine.setReception(true, true);
+    const auto resumed = playing(6, int(before + 430));
+    require(resumed.posMs < before + 700 && lookups == priorLookups, "debounce lost off-air time or refetched current song");
+    puts("PASS: debounce grace counted from first missed mixer callback without refetch");
+}
+
 void exercise() {
     checkNaturalEndAndBurst();
     checkPauses();
+    checkDebouncedAwayClock();
     checkRetuning();
     checkRecovery();
     checkClockAndShuffle();

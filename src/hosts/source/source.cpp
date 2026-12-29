@@ -37,19 +37,21 @@ int ner_start(const char* dir) {
 
 int ner_station_language() { return language; }
 
-void ner_reception(int requested, int frozen) {
+void ner_reception(int requested, int frozen, uint32_t idleMs) {
+    // Transient mixer callback gaps are debounced by the game host. Backdate the
+    // off-air clock to the first missed callback so the grace does not lose time.
     if (!active) return;
     static bool receiving = false, wasFrozen = false;
     const bool next = requested && !frozen;
     if (receiving == next && wasFrozen == (frozen != 0)) return;
     try {
-        radio::RadioEngine::instance().setReception(next, true, frozen != 0);
+        radio::RadioEngine::instance().setReception(next, true, frozen != 0, idleMs);
         receiving = next;
         wasFrozen = frozen != 0;
     } catch (...) {
         receiving = false;
         wasFrozen = true;
-        radio::RadioEngine::instance().setReception(false, false, true);
+        radio::RadioEngine::instance().setReception(false, false, true, 0);
     }
 }
 

@@ -10,7 +10,7 @@ extern "C" {
     fn ner_start(dir: *const i8) -> i32;
     fn ner_read(dst: *mut f32, frames: u32) -> u32;
     fn ner_track(title: *mut i8, cap: u32, artist: *mut i8, cap_artist: u32) -> i32;
-    fn ner_reception(requested: i32, frozen: i32);
+    fn ner_reception(requested: i32, frozen: i32, idle_ms: u32);
     fn ner_station_language() -> i32;
 }
 
@@ -27,12 +27,19 @@ pub unsafe extern "C" fn test_mix_block(out: *mut [f32; inject::FRAMES * 3]) {
 #[no_mangle]
 pub extern "C" fn test_station_policy() -> i32 {
     let mut s = Reception::default();
-    // A tunes in. After exit and a switch to another station in B, A still requests audio.
-    let first = !s.sample(0, 1) && s.delay_ms() == 50 && !s.sample(1, 2) && s.delay_ms() == 10
-        && !s.sample(2, 3) && s.sample(2, 4) && s.delay_ms() == 50;
-    let on_foot = s.sample(0, 5);
-    let in_b = s.sample(0, 6) && s.sample(0, 7);
-    let valid = first && on_foot && in_b && !s.sample(0, 7) && s.sample(0, 8);
+    let first = !s.sample(0, 1, 50) && s.delay_ms() == 50
+        && !s.sample(1, 2, 10) && s.delay_ms() == 10
+        && !s.sample(2, 3, 10) && s.sample(2, 4, 50);
+    let brief_gap = s.sample(0, 4, 50) && s.sample(0, 4, 50)
+        && s.sample(0, 4, 50) && s.sample(0, 4, 50);
+    let true_idle = !s.sample(0, 4, 50) && s.quiet_ms == 250;
+    let resumed = s.sample(0, 5, 50) && s.take_resumed_gap_ms() == 250;
+    // A remains selected when the player gets out and chooses another station in B.
+    let on_foot_and_b = s.sample(0, 5, 50) && s.sample(0, 5, 50);
+    s.freeze(5);
+    let paused = !s.sample(0, 5, 50);
+    let after_pause = s.sample(0, 6, 50);
+    let valid = first && brief_gap && true_idle && resumed && on_foot_and_b && paused && after_pause;
     let preserved = unsafe { setup::test_registry() };
     (crate::session_clock::check() && preserved && valid && songs::joaat("netease_radio") == setup::RC_HASH
         && songs::joaat("netease_station_name") == setup::NAME_KEY
@@ -60,8 +67,17 @@ fn clean(bytes: &[u8]) -> String {
     raw.split(|c: char| c.is_control() || matches!(c, '~' | '<' | '>')).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+const MIXER_GAP_GRACE_MS: u16 = 250;
+
 #[derive(Default)]
-struct Reception { prior: usize, selected_once: bool, hits: u64 }
+struct Reception {
+    prior: usize,
+    selected_once: bool,
+    hits: u64,
+    receiving: bool,
+    quiet_ms: u16,
+    resumed_gap_ms: u16,
+}
 
 impl Reception {
     // Only shorten the confirmation interval for a prospective first tune.
@@ -69,16 +85,36 @@ impl Reception {
         if !self.selected_once && self.prior != 0 { 10 } else { 50 }
     }
 
-    // Before first selection, background radios must not initiate a download.
-    // Afterwards only the game knows which receivers still need this station.
-    fn sample(&mut self, selected_car: usize, hits: u64) -> bool {
+    // A 50 ms poll can land between mixer callbacks. Tolerate short gaps so a
+    // transient miss cannot cancel an in-flight download or restart the decoder.
+    fn sample(&mut self, selected_car: usize, hits: u64, elapsed_ms: u16) -> bool {
         let requested = hits != self.hits;
         self.hits = hits;
         if !self.selected_once {
             self.selected_once = selected_car != 0 && selected_car == self.prior;
             self.prior = selected_car;
         }
-        self.selected_once && requested
+        if self.selected_once && requested {
+            self.receiving = true;
+            self.resumed_gap_ms = self.quiet_ms;
+            self.quiet_ms = 0;
+        } else if self.receiving {
+            self.quiet_ms = self.quiet_ms.saturating_add(elapsed_ms).min(MIXER_GAP_GRACE_MS);
+            if self.quiet_ms >= MIXER_GAP_GRACE_MS { self.receiving = false; }
+        }
+        self.selected_once && self.receiving
+    }
+
+    fn freeze(&mut self, hits: u64) {
+        self.hits = hits;
+        self.prior = 0;
+        self.receiving = false;
+        self.quiet_ms = 0;
+        self.resumed_gap_ms = 0;
+    }
+
+    fn take_resumed_gap_ms(&mut self) -> u16 {
+        std::mem::take(&mut self.resumed_gap_ms)
     }
 }
 
@@ -100,6 +136,8 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
     let mut seen_block = false;
     let mut first_request = None;
     let mut round = 0u64;
+    let mut sampled_at = Instant::now();
+    let session_start = Instant::now();
     while !crate::QUIT.load(Ordering::Relaxed) {
         let mut phase = clock.phase();
         // The radio and its vehicle may be torn down during a reload. Never query them then.
@@ -107,14 +145,14 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         if phase == Phase::Running && r == 0 { phase = Phase::Unavailable; }
         if last_phase != Some(phase) {
             if phase != Phase::Running {
-                ner_reception(0, 1);
+                ner_reception(0, 1, 0);
                 last_active = None;
-                state.prior = 0;
+                state.freeze(inject::HITS.load(Ordering::Relaxed));
             } else {
                 // Discard requests that arrived while paused or loading.
-                state.hits = inject::HITS.load(Ordering::Relaxed);
+                state.freeze(inject::HITS.load(Ordering::Relaxed));
             }
-            log(&format!("radio clock: {phase:?}"));
+            log(&format!("radio clock: {phase:?} at +{} ms", session_start.elapsed().as_millis()));
             last_phase = Some(phase);
         }
         if phase != Phase::Running {
@@ -130,15 +168,24 @@ pub unsafe fn run(base: usize, station: usize, mut icon_status: u32, clock: Sess
         let selected_car = if !state.selected_once && game::radio_on(r) && game::player_station(base, r) == station {
             game::rq(r + game::O_PLAYER_VEH)
         } else { 0 };
+        let elapsed_ms = sampled_at.elapsed().as_millis().min(u16::MAX as u128) as u16;
+        sampled_at = Instant::now();
         let was_selected = state.selected_once;
-        let active = state.sample(selected_car, inject::HITS.load(Ordering::Relaxed));
+        let active = state.sample(selected_car, inject::HITS.load(Ordering::Relaxed), elapsed_ms);
         if last_active != Some(active) {
             if active && !seen_block { first_request = Some(Instant::now()); }
-            ner_reception(active as i32, 0);
+            let idle_ms = if active { 0 } else { state.quiet_ms as u32 };
+            ner_reception(active as i32, 0, idle_ms);
             last_active = Some(active);
-            log(if active { "mixer requesting NetEase" } else { "mixer idle for NetEase" });
+            if active {
+                let recovered = state.take_resumed_gap_ms();
+                if recovered > 0 { log(&format!("mixer request resumed after {recovered} ms callback gap at +{} ms", session_start.elapsed().as_millis())); }
+                log(&format!("mixer requesting NetEase at +{} ms", session_start.elapsed().as_millis()));
+            } else {
+                log(&format!("mixer idle after {} ms without callback at +{} ms", state.quiet_ms, session_start.elapsed().as_millis()));
+            }
         }
-        if !was_selected && state.selected_once { log("first player station selection observed"); }
+        if !was_selected && state.selected_once { log(&format!("first player station selection observed at +{} ms", session_start.elapsed().as_millis())); }
         if round % 100 == 0 { crate::automatic::report(); }
         if !seen_block && inject::BLOCKS.load(Ordering::Relaxed) > 0 {
             if let Some(started) = first_request {
