@@ -171,7 +171,7 @@ flowchart LR
 <!-- readme-skill:begin license-acknowledgements -->
 ## 许可证与致谢
 
-本项目以 [MIT 许可证](LICENSE) 发布。登录、歌单、播放队列、网页与部分测试改编自 [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio)；游戏内电台、文字、图标与音频接入改编自 [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985)。第三方组件的版权与许可如下：
+本项目以 [MIT 许可证](LICENSE) 发布。登录、歌单、播放队列、网页与部分测试改编自 [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio)（Portions Copyright (c) 2026 VideoStarVox）；游戏内电台、文字、图标与音频接入改编自 [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985)（Portions Copyright (c) 2026 c4k3ss）。第三方组件的版权与许可如下：
 
 - [JSON for Modern C++ 3.11.3](https://github.com/nlohmann/json)：Copyright (c) 2013-2023 Niels Lohmann，MIT。
 - [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library)：Copyright (c) Project Nayuki，MIT。
