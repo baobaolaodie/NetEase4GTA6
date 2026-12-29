@@ -43,22 +43,25 @@ flowchart LR
 
 ## 仓库结构
 
-| 路径 | 作用 |
-| --- | --- |
-| `assets/` | 电台图标源文件（SVG、PNG、RGBA） |
-| `docs/` | 使用、故障排查与开发文档及截图 |
-| `include/` | 游戏宿主与桌面端共享的 C++ 声明 |
-| `src/audio/` | Media Foundation 解码、PCM 环形缓冲与测试音源 |
-| `src/core/` | RadioEngine、播放队列、配置与电台策略 |
-| `src/hosts/desktop/` | 桌面配置工具入口（NetEaseRadioWeb.exe） |
-| `src/hosts/game/` | Rust 游戏适配层与 Cargo 工程 |
-| `src/hosts/source/` | 游戏宿主 C++ 桥接（ner_start 等） |
-| `src/netease/` | 网易云接口（WinHTTP、JSON） |
-| `src/web/` | 本地 HTTP 服务与内嵌页面 |
-| `tests/` | 单元测试、离线集成测试与游戏混音夹具 |
-| `third_party/` | nlohmann/json 与 qrcodegen |
-| `build.ps1` | 构建桌面工具（`-Test` 运行相关测试） |
-| `build-game.ps1` | 构建游戏 DLL（`-Test` 运行相关测试） |
+```text
+.
+├── assets/                电台图标源文件（SVG、PNG、RGBA）
+├── docs/                  使用、故障排查与开发文档及截图
+├── include/               游戏宿主与桌面端共享的 C++ 声明
+├── src/
+│   ├── audio/             Media Foundation 解码、PCM 环形缓冲与测试音源
+│   ├── core/              RadioEngine、播放队列、配置与电台策略
+│   ├── hosts/
+│   │   ├── desktop/       桌面配置工具入口（NetEaseRadioWeb.exe）
+│   │   ├── game/          Rust 游戏适配层与 Cargo 工程
+│   │   └── source/        游戏宿主 C++ 桥接（ner_start 等）
+│   ├── netease/           网易云接口（WinHTTP、JSON）
+│   └── web/               本地 HTTP 服务与内嵌页面
+├── tests/                 单元测试、离线集成测试与游戏混音夹具
+├── third_party/           nlohmann/json 与 qrcodegen
+├── build.ps1              构建桌面工具（-Test 运行相关测试）
+└── build-game.ps1         构建游戏 DLL（-Test 运行相关测试）
+```
 
 ## 构建
 
