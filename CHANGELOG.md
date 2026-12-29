@@ -1,6 +1,6 @@
 # 版本记录
 
-[首页](README.md) · [安装与回退](docs/first-drive.md) · [测量方法](docs/performance.md)
+[首页](README.md) · [唯一工程与验收手册](docs/maintainer.md)
 
 这里按可比较的候选版本记录变化。源码提交用于定位实现；完整包的 SHA-256 标识当时生成的文件，重新编译或更新文档都会改变包的哈希。
 
