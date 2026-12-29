@@ -1,4 +1,4 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
 //! In-game mixer adapter. No process loopback or adjustments to other applications.
 use crate::game::*;
 use crate::log;
@@ -19,12 +19,10 @@ pub(crate) const WP_CHANNELS: usize = 0x78;
 pub(crate) const ST_SOUND_ID: usize = 0x08;
 const AS_EFFECT: usize = 0x2c;           // station asset: stereo submix effect, 0xffffffff = none (139 of 141 stations)
 pub(crate) const FRAMES: usize = 256;
-/// Wave player +0xec (f32): the wave's headroom in dB, from its AWC channel header (s16 in 1/100 dB). The game plays a
-/// wave at -headroom, after the wave player (measured 2026-12-10: radio songs reach the speakers at -8.22 dB - headroom
-/// at 1 kHz, 9 identified songs within +-0.1 dB; the wave player's own output is the file's decode at 0.0 dB). Its music
-/// is mastered so that file loudness - headroom = -14 LUFS (median of 1052 songs, 637 within +-0.25 dB). Our audio
-/// inherits the carrier song's headroom, so each block we write is raised by it: Spotify, normalized to -14 LUFS, then
-/// plays as loud as the game's own songs, whatever song carries it.
+/// Wave player +0xec (f32): the wave's headroom in dB, from its AWC channel header (s16 in 1/100 dB).
+/// The game plays a wave at -headroom, and its own radio songs are mastered so that file loudness minus
+/// headroom matches the game's loudness target. Our audio inherits the carrier song's headroom, so each
+/// block we write is raised by it and plays as loud as the game's own stations.
 pub(crate) const WP_HEADROOM: usize = 0xec;
 const HEADROOM_MAX: f32 = 24.0;          // dB; anything else read there = not a headroom, leave the block as it is
 
@@ -32,9 +30,9 @@ const HEADROOM_MAX: f32 = 24.0;          // dB; anything else read there = not a
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
 static SLOT: AtomicUsize = AtomicUsize::new(0);
-/// Our station (the clone); its wave players get our audio (0 = none). Its sound id (+0x8) is read live: the game
-/// gives the station one the first time it plays (0xffff until then, the value unused wave players carry too, so a
-/// copy taken at start-up matched thousands of other wave players and never ours; 2026-12-10).
+/// Our station (the clone); its wave players get our audio (0 = none). Its sound id (+0x8) is read live:
+/// the game gives the station one the first time it plays (0xffff until then, a value unused wave players
+/// carry too, so a snapshot taken at start-up would match unrelated wave players).
 static CLONE: AtomicUsize = AtomicUsize::new(0);
 /// Headroom of the carrier song last written over (f32 bits, NaN = none yet), for the log.
 static CARRIER_DB: AtomicU32 = AtomicU32::new(0x7fc0_0000);
@@ -71,7 +69,7 @@ static EP_LOCK: AtomicBool = AtomicBool::new(false);
 /// closed its tick (including a tick change during registration). Not expected: if it isn't 0, the counts can be off.
 pub static OUT_OF_ORDER: AtomicU64 = AtomicU64::new(0);
 
-// Preserve carrier transition suppression without scanning every sample for diagnostics.
+// Suppress the outgoing carrier block at a carrier song change.
 unsafe fn close_tick(tick: u32) {
     if EP_LOCK.swap(true, Ordering::Acquire) { OUT_OF_ORDER.fetch_add(1, Ordering::Relaxed); return; }
     close_locked(tick);

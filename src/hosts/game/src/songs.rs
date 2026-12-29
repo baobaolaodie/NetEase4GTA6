@@ -1,24 +1,23 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
-//! Step 4: song title and artist on the radio wheel for our station, and the station's own name.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
+//! Song title and artist text on the radio wheel for our station, plus the station's own name.
 //!
-//! The wheel's script asks two natives for the playing song's text keys. Their helpers (title image+0x4c0bbd0, artist
-//! image+0x4c0bd00, both `(16-byte entity handle*) -> u32 key`) resolve the entity's station, its current track and the
-//! track's text ID, and return joaat("<id>s") / joaat("<id>a"), or 0 with no track. Our station has no track, so they
-//! return 0 for it. Two detours:
-//! - the helpers: when the player's car radio is tuned to our clone (emitter+0x1c0, as the helpers read it), answer
-//!   our own keys, whatever the game's answer (item 3 gives the clone a carrier song with a name of its own);
-//! - the text lookup (image+0x37580d0 `(ctx, key, flag, out) -> text object`): for our keys, our text objects
-//!   {the game's text vtable, char* to our buffer}; `out` (a text-block reference) is left as it is. Every text object
-//!   the lookup returned in a dev session (296 keys, 2026-12-14) had the one vtable at image+0x6501a20; its first
-//!   entry is checked before use. Our station name's key (setup::NAME_KEY, the text key in our wheel row) is answered
-//!   too: the wheel and the tune-in banner both fetch the station name through this lookup (textlog, 2026-12-13).
-//! The wheel fetches a song's text only when the key changes (a fixed key showed the first song forever, 2026-12-08),
-//! so each song gets its own key: base + (generation % 64). tools/radio_link.py bumps the u32 generation at data+0x40
-//! after writing new text; the lookup accepts all 64 keys of each range (old keys the UI still holds resolve too).
-//! Every detour is a plain `jmp` into a Rust function (no stub frames), and the original runs through a trampoline of
-//! its own displaced prologue, so stack walks and exceptions see only real frames. Another mod may hook the text lookup
-//! first (VISE's core does, issues #8/#10): ours then goes in front of its hook (hook::detour). If a hook cannot go in
-//! at all, the station still plays (lib.rs starts the link anyway), only without the song's name.
+//! The wheel asks two natives for the playing song's text keys. Their helpers (title image+0x4c0bbd0,
+//! artist image+0x4c0bd00) resolve the entity's station, current track and text ID, and return
+//! joaat("<id>s") / joaat("<id>a"), or 0 when there is no track. Our station has no track of its own.
+//! Two detours:
+//! - the helpers: when the player's car radio is tuned to our clone (emitter+0x1c0), answer our keys
+//!   instead of the game's (the clone's carrier song has a name of its own that must not show);
+//! - the text lookup (image+0x37580d0 `(ctx, key, flag, out) -> text object`): for our keys, return
+//!   our text objects {the game's text vtable at image+0x6501a20, char* to our buffer}. The station
+//!   name (setup::NAME_KEY) is answered too, taking the text-block reference from the template's
+//!   name so the wheel's label can show it.
+//! The wheel fetches a song's text only when the key changes, so each song uses its own key:
+//! base + (generation % 64). Writing new text and bumping the generation at data+0x40 makes the wheel
+//! re-read; all 64 keys of each range are accepted so keys the UI still holds keep resolving.
+//! Detours are plain jumps into Rust functions, with trampolines for the displaced prologues, so
+//! stack walks and exceptions see only real frames. Another mod may already hook the text lookup;
+//! our hook then goes in front of it (hook::detour). If a hook cannot be installed, the station still
+//! plays, just without the song's name.
 use crate::game::*;
 use crate::{hook, log};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -41,7 +40,7 @@ pub const BUF_MAX: usize = 0x200;
 /// The game's text object vtable, and where its first entry points (both image offsets): the build check for it.
 const VT_TEXT: usize = 0x6501a20;
 const VT_TEXT_FIRST: usize = 0x3756740;
-const GEN_OFF: usize = 0x40;     // u32 song generation in the data page, bumped by radio_link
+const GEN_OFF: usize = 0x40;     // u32 song generation in the data page
 const NKEYS: u32 = 64;
 
 pub fn joaat(s: &str) -> u32 {
@@ -63,15 +62,10 @@ static ORIG_TITLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ARTIST: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TITLE_STREAM: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ARTIST_STREAM: AtomicUsize = AtomicUsize::new(0);
-/// Our station's stream list was found moved (ours_stream, in a hook): logged by report(), from the link thread.
+/// Our station's stream list was found moved (ours_stream, in a hook): reported by report() on the control thread.
 static LIST_MOVED: AtomicBool = AtomicBool::new(false);
 static LIST_MOVED_SAID: AtomicBool = AtomicBool::new(false);
-/// The station the last song-name query was about, from the title key function (run only by the title helper, which the
-/// game runs for the radio whose wheel is open, or whose song shows): `count << 2 | in_car << 1 | ours`, ours = 1 for our
-/// station's stream, in_car = 1 when the player's radio was on (in a car, where the lookups run for every station the
-/// wheel passes and the car's radio says which station it is on; noted here, as it happens, so a delayed link tick after
-/// the player got out can't count it). link.rs takes it each tick: a radio in the world whose wheel shows our station
-/// (the house radio the player tunes, #18) counts as the player's own radio, as the car radio does.
+/// Stream-key query observation from title_stream_key_hook: `count << 2 | in_car << 1 | ours`.
 pub static WHEEL: AtomicU64 = AtomicU64::new(0);
 static ORIG_RESOLVE: AtomicUsize = AtomicUsize::new(0);
 static PATCHES: Mutex<Vec<(usize, Vec<u8>, Vec<u8>)>> = Mutex::new(Vec::new());
@@ -80,14 +74,14 @@ static NAME_IN: AtomicBool = AtomicBool::new(false);
 
 unsafe fn gen() -> u32 { let g = GEN.load(Ordering::Relaxed); if g == 0 { 0 } else { std::ptr::read_volatile(g as *const u32) % NKEYS } }
 
-/// Wheel queries answered with our keys while the emitter was tuned to our station but not yet "playing" (state != 2,
-/// a retune): before 2026-12-10 those frames showed the carrier song's own name. Logged by link.rs.
+/// Wheel queries answered with our keys while the emitter was tuned to our station but not yet playing
+/// (state != 2, during a retune). Diagnostic counters only.
 pub static EARLY: AtomicU32 = AtomicU32::new(0);
 pub static EARLY_STATE: AtomicU32 = AtomicU32::new(0);
 
-/// Our station is the one the player's car radio is tuned to (driver or passenger), playing or not. The helpers read
-/// the station the same way (emitter+0x1c0, no state check: 0x4c0bc3a), so this agrees with them on every frame.
-/// player_station() also wants state 2, which a retune leaves for a frame or two: then the carrier's name got through.
+/// Our station is the one the player's car radio is tuned to (driver or passenger), playing or not.
+/// The native helpers read the station the same way (emitter+0x1c0, no state check), so this agrees
+/// with them on every frame. player_station() waits for state 2, which a retune briefly clears.
 unsafe fn ours_tuned() -> bool {
     let image = crate::image_base(); if image == 0 { return false; }
     let r = radio_object(image); if r == 0 { return false; }
@@ -103,8 +97,8 @@ unsafe fn ours_tuned() -> bool {
     ours
 }
 
-// Our keys whenever the player's radio is on our station: with item 3 the station has a carrier song of its own (its
-// key is not 0), and that song's name must not show.
+// Answer our keys whenever the player's radio is on our station: the clone has a carrier song with a
+// non-zero key, and that song's name must not show.
 unsafe extern "system" fn title_key_hook(handle: usize) -> u32 {
     let f: unsafe extern "system" fn(usize) -> u32 = std::mem::transmute(ORIG_TITLE.load(Ordering::Relaxed));
     let k = f(handle);
@@ -136,8 +130,8 @@ unsafe fn ours_stream(stream: usize) -> bool {
     }
 }
 
-/// What the hooks saw that goes to the log, logged here on the link thread (link.rs, every 50 ms): a hook runs on a game
-/// thread, which a write to the log file would hold up, and could still be in it when the DLL unloads.
+/// What the hooks saw that goes to the log, called from the control thread: a hook runs on a game
+/// thread, where writing the log file would hold it up and could race with DLL unload.
 pub fn report() {
     if LIST_MOVED.load(Ordering::Relaxed) && !LIST_MOVED_SAID.swap(true, Ordering::Relaxed) {
         log("songs: our station's stream list is not where setup put it; song names on radios in the world fall back to the game's");
@@ -167,17 +161,15 @@ unsafe extern "system" fn artist_stream_key_hook(out: *mut u32, stream: usize) {
 unsafe extern "system" fn resolve_hook(ctx: usize, key: u32, flag: usize, out: usize) -> usize {
     if key == crate::setup::NAME_KEY {
         let o = NAME_OBJ.load(Ordering::Relaxed);
-        #[cfg(feature = "dev")] crate::textlog::record(key, o); // research builds: who asks for our name, and when
         if o != 0 {
             // `out`: the asking label's reference to the text block its key was found in. The wheel's label hands its
             // string out only while that block is valid and loaded (image+0x15047c0 -> 0xc3f740), else an empty
-            // string, and our text is in no block. The wheel's label comes with no usable block (seen live: ctx and
-            // out 0x45a00000000), so the game's lookup searches the loaded ones. So the template station's name (on
-            // the wheel, its block loaded) is looked up the game's way into `out` (the game sets the reference and its
-            // counts), then ours goes back. Only the reference is taken: the template's text is not used.
+            // string, and our text is in no block. The wheel's label can come with no usable block, so the game's
+            // lookup searches the loaded ones. The template station's name (on the wheel, its block loaded) is
+            // looked up the game's way into `out` (the game sets the reference and its counts), then ours goes back.
+            // Only the reference is taken: the template's text is not used.
             let m = MODEL_NAME_KEY.load(Ordering::Relaxed);
             if out != 0 && m != 0 {
-                #[cfg(feature = "dev")] let before = (*(ctx as *const u64), *(out as *const u64));
                 let f: unsafe extern "system" fn(usize, u32, usize, usize) -> usize = std::mem::transmute(ORIG_RESOLVE.load(Ordering::Relaxed));
                 let mut _r = f(ctx, m, flag, out);
                 if _r == 0 {
@@ -187,13 +179,6 @@ unsafe extern "system" fn resolve_hook(ctx: usize, key: u32, flag: usize, out: u
                     let mut any: u64 = 0;
                     _r = f(&mut any as *mut u64 as usize, m, flag, out);
                 }
-                #[cfg(feature = "dev")] {
-                    static N: AtomicUsize = AtomicUsize::new(0);
-                    if N.fetch_add(1, Ordering::Relaxed) < 12 {
-                        crate::textlog::note(format!("name block: ctx {:#x} out {:#x} -> out {:#x} (template key {m:#x} found: {})",
-                            before.0, before.1, *(out as *const u64), _r != 0));
-                    }
-                }
             }
             return o;
         }
@@ -202,7 +187,6 @@ unsafe extern "system" fn resolve_hook(ctx: usize, key: u32, flag: usize, out: u
     if key.wrapping_sub(ARTIST_KEY.load(Ordering::Relaxed) as u32) < NKEYS { return ARTIST_OBJ.load(Ordering::Relaxed); }
     let f: unsafe extern "system" fn(usize, u32, usize, usize) -> usize = std::mem::transmute(ORIG_RESOLVE.load(Ordering::Relaxed));
     let r = f(ctx, key, flag, out);
-    #[cfg(feature = "dev")] crate::textlog::record(key, r); // research builds: which keys, which text, who asked
     r
 }
 
@@ -215,7 +199,7 @@ pub unsafe fn write_buf(buf: usize, text: &str) {
     std::ptr::write_bytes((buf + n) as *mut u8, 0, BUF_MAX - n);
 }
 
-/// New song: both texts, then a new generation (fresh keys, so the wheel re-reads them). Called by link.rs.
+/// New song: both texts, then a new generation (fresh keys, so the wheel re-reads them).
 pub unsafe fn set_song(title: &str, artist: &str) {
     write_buf(TITLE_BUF.load(Ordering::SeqCst), title);
     write_buf(ARTIST_BUF.load(Ordering::SeqCst), artist);

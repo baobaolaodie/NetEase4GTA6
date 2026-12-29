@@ -1,5 +1,5 @@
-//! Keep the player station out of automatic picks. Do not retune existing receivers.
-//! 1.0.2.1 picker semantics: kunaiss/GTA-6-Custom-Radio-Station v2.0.4, src/world_mix.cpp.
+//! Keep the player station out of automatic picks without retuning existing receivers.
+//! Picker semantics for GTA VI 1.0.2.1 follow kunaiss/GTA-6-Custom-Radio-Station v2.0.4 (src/world_mix.cpp).
 use crate::{hook, probe, setup};
 use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
 

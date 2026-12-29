@@ -1,6 +1,5 @@
-//! Read-only clock signals for the supported 1.0.2.1 image, not the launcher window.
-//! Field meanings: 0x000NULL/vicehook v0.35.0 src/patterns.cpp:608-617,
-//! src/gamestate.cpp:45-55. No dependency on its SDK, threads or DLL.
+//! Read-only clock signals for the supported GTA VI 1.0.2.1 image (not the launcher window).
+//! Field meanings follow the publicly documented game state layout; no SDK, threads or DLL are used.
 use crate::probe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

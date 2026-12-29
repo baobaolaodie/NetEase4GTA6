@@ -1,4 +1,4 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
 //! Code patching helpers: a trampoline page within +-2 GB of the game image (rel32 reach) and a guarded 5-byte call
 //! rewrite with the original bytes verified first.
 use windows_sys::Win32::System::Memory::{VirtualAlloc, VirtualProtect, VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_FREE,
@@ -6,9 +6,8 @@ use windows_sys::Win32::System::Memory::{VirtualAlloc, VirtualProtect, VirtualQu
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-/// One RWX page within rel32 reach of the whole image: the first free region after the image (same trick as
-/// tools/silence.py), or, when there is none (a runtime that maps the image just under the top of the address space,
-/// like Coroq, #47), the nearest free 64 KB block before it.
+/// One RWX page within rel32 reach of the whole image: the first free region after the image,
+/// or, when there is none, the nearest free 64 KB block before it.
 pub fn near_page(image: usize) -> Option<usize> {
     // Measured from the image start. The image is about 0xb10_0000 bytes, so a page up to REACH before it is still
     // within 2 GB of the image's last byte.
@@ -203,9 +202,9 @@ fn orig_stub(site: usize, stub: usize, kind: Kind) -> Vec<u8> {
 /// then `mov rax, hook_fn; jmp rax`), and patches the site with a jmp to the thunk. No stack frame of ours is ever
 /// live while game code runs, so stack walks and exceptions see only real frames. Records the patch in `patches`:
 /// (site, bytes to put back, the function's own bytes there).
-/// Another mod's detour already at the site (VISE's core and others hook the text lookup, issues #8/#10): ours goes in
-/// front of it. Only its first 5 bytes are replaced (its jump back may land right after them), and `orig` does what its
-/// jump did (orig_stub), so a call through `orig` runs its hook as if the game had called the function. Returns `orig`.
+/// Another mod's detour already at the site: ours goes in front of it. Only its first 5 bytes are
+/// replaced (its jump back may land right after them), and `orig` does what its jump did (orig_stub),
+/// so a call through `orig` runs its hook as if the game had called the function. Returns `orig`.
 pub unsafe fn detour(at: &mut usize, site: usize, prologue: &[u8], hook_fn: usize, pass_ret: bool,
                      orig: &std::sync::atomic::AtomicUsize,
                      patches: &std::sync::Mutex<Vec<(usize, Vec<u8>, Vec<u8>)>>) -> Result<usize, String> {
