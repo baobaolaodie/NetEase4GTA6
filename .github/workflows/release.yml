@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build and package release
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/cargo
+            build/rust
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('src/hosts/game/Cargo.lock') }}
+      - name: Read version and verify tag and CHANGELOG
+        id: version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path src/hosts/game/Cargo.toml -Pattern '^version = "([^"]+)"$' | Select-Object -First 1
+          if (-not $match) { throw 'cannot read version from Cargo.toml' }
+          $ver = $match.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($tag -ne $ver) { throw "tag $tag does not match Cargo.toml version $ver" }
+          }
+          $text = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
+          $m = [regex]::Match($text, '(?m)^## \[([0-9]+\.[0-9]+\.[0-9]+)\][^\r\n]*')
+          if (-not $m.Success) { throw 'CHANGELOG.md must contain a "## [x.y.z]" version section' }
+          if ($m.Groups[1].Value -ne $ver) { throw "CHANGELOG version $($m.Groups[1].Value) does not match Cargo.toml version $ver" }
+          "VERSION=$ver" >> $env:GITHUB_OUTPUT
+      - name: Build desktop tool
+        shell: pwsh
+        run: ./build.ps1
+      - name: Build game module
+        shell: pwsh
+        run: ./build-game.ps1
+      - name: Stage package and create ZIP
+        id: package
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          $ver = $env:VERSION
+          $stage = "dist/NetEaseRadio-$ver-win64"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force "$stage/mods/NetEaseRadio", "$stage/docs" | Out-Null
+          Copy-Item out/native/NetEaseRadio.dll "$stage/mods/"
+          Copy-Item out/x64/NetEaseRadioWeb.exe "$stage/mods/NetEaseRadio/"
+          $files = @('README.md','README-en.md','CHANGELOG.md','LICENSE','docs/usage.md','docs/troubleshooting.md','docs/development.md')
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "missing release file: $f" }
+            $dest = Join-Path $stage $f
+            $dir = Split-Path $dest -Parent
+            if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+            Copy-Item $f $dest
+          }
+          $rootPath = (Resolve-Path $stage).Path
+          $sums = Get-ChildItem -File -Recurse $stage | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($rootPath.Length + 1).Replace('\','/')
+            (Get-FileHash -Algorithm SHA256 $_.FullName).Hash + '  ' + $rel
+          }
+          Set-Content -LiteralPath "$stage/SHA256SUMS.txt" -Value $sums -Encoding ascii
+          $zip = "dist/NetEaseRadio-$ver-win64.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          "ZIP=$zip" >> $env:GITHUB_OUTPUT
+      - name: Write release notes from CHANGELOG
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          $ver = $env:VERSION
+          $text = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
+          $pattern = '(?ms)^## \[' + [regex]::Escape($ver) + '\][^\r\n]*\r?\n(.*?)(?=^## |\z)'
+          $m = [regex]::Match($text, $pattern)
+          if (-not $m.Success) { throw "CHANGELOG.md has no section for $ver" }
+          $notes = $m.Groups[1].Value.Trim()
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'release-notes.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
+      - name: Create draft GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          ZIP_PATH: ${{ steps.package.outputs.ZIP }}
+        run: |
+          gh release create "v$($env:VERSION)" "$env:ZIP_PATH" --draft --title "v$($env:VERSION)" --target "${{ github.sha }}" --notes-file release-notes.md

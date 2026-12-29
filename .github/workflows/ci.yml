@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - release/**
   pull_request:
 
 permissions:
@@ -15,20 +14,71 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.detect.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Detect whether Windows tests are needed
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          event="${{ github.event_name }}"
+          windows="true"
+          files=""
+          if [ "$event" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+            merge_base=$(git merge-base "$base" "$head" 2>/dev/null || true)
+            if [ -n "$merge_base" ]; then
+              files=$(git diff --name-only "$merge_base" "$head" || true)
+            fi
+          elif [ "$event" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            files=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
+          fi
+          if [ -n "$files" ]; then
+            echo "Changed files:"
+            printf '%s\n' "$files"
+            if printf '%s\n' "$files" | grep -Eq '^(src/|include/|third_party/|assets/|tests/|build\.ps1$|build-game\.ps1$|\.github/workflows/)'; then
+              windows="true"
+            else
+              windows="false"
+            fi
+          else
+            echo "Changed paths could not be determined; running Windows tests."
+          fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+
   windows-tests:
     name: Windows x64 tests
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: x86_64-pc-windows-msvc
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/cargo
+            build/rust
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src/hosts/game/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Install FFmpeg
         shell: pwsh
         run: choco install ffmpeg -y --no-progress
@@ -39,9 +89,42 @@ jobs:
         shell: pwsh
         run: ./build-game.ps1 -Test
 
+  docs-check:
+    name: Docs check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check README parity and local Markdown links
+        run: python .github/scripts/check_docs.py
+
   workflow-lint:
     name: Workflow lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: reviewdog/action-actionlint@v1
+
+  pr-gate:
+    name: PR gate
+    if: always()
+    needs: [changes, windows-tests, docs-check, workflow-lint]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all needed checks
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WINDOWS: ${{ needs.windows-tests.result }}
+          DOCS: ${{ needs.docs-check.result }}
+          LINT: ${{ needs.workflow-lint.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=$CHANGES windows=$WINDOWS docs=$DOCS lint=$LINT"
+          [ "$CHANGES" = "success" ]
+          [ "$DOCS" = "success" ]
+          [ "$LINT" = "success" ]
+          case "$WINDOWS" in success|skipped) ;; *) exit 1 ;; esac
