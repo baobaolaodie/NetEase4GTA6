@@ -92,7 +92,7 @@ jobs:
         run: |
           $ver = $env:VERSION
           $text = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
-          $pattern = '(?ms)^## \[' + [regex]::Escape($ver) + '\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)'
+          $pattern = '(?ms)^## \[' + [regex]::Escape($ver) + '\][^\r\n]*\r?\n(.*?)(?=^## |\z)'
           $m = [regex]::Match($text, $pattern)
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $ver" }
           $notes = $m.Groups[1].Value.Trim()
