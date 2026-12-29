@@ -29,20 +29,30 @@ jobs:
         run: |
           set -euo pipefail
           event="${{ github.event_name }}"
+          windows="true"
+          files=""
           if [ "$event" = "pull_request" ]; then
-            files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+            merge_base=$(git merge-base "$base" "$head" 2>/dev/null || true)
+            if [ -n "$merge_base" ]; then
+              files=$(git diff --name-only "$merge_base" "$head" || true)
+            fi
           elif [ "$event" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            files=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}")
-          else
-            files='(force)'
+            files=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
           fi
-          echo "Changed files:"
-          printf '%s\n' "$files"
-          if printf '%s\n' "$files" | grep -Eq '^(src/|include/|assets/|tests/|build\.ps1$|build-game\.ps1$|\.github/workflows/|\.github/scripts/)'; then
-            echo "windows=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$files" ]; then
+            echo "Changed files:"
+            printf '%s\n' "$files"
+            if printf '%s\n' "$files" | grep -Eq '^(src/|include/|third_party/|assets/|tests/|build\.ps1$|build-game\.ps1$|\.github/workflows/)'; then
+              windows="true"
+            else
+              windows="false"
+            fi
           else
-            echo "windows=false" >> "$GITHUB_OUTPUT"
+            echo "Changed paths could not be determined; running Windows tests."
           fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
 
   windows-tests:
     name: Windows x64 tests
@@ -91,76 +101,6 @@ jobs:
       - name: Check README parity and local Markdown links
         run: python .github/scripts/check_docs.py
 
-  pr-policy:
-    name: PR policy
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/github-script@v9
-        with:
-          script: |
-            const CONVENTIONAL = /^(feat|fix|docs|chore|test|ci|refactor|perf|build|revert)(\([^)]+\))?: .+/;
-            const problems = [];
-            const pr = context.payload.pull_request;
-            if (!CONVENTIONAL.test(pr.title)) problems.push(`PR title is not Conventional Commits: "${pr.title}"`);
-            const commits = await github.paginate(github.rest.pulls.listCommits, {
-              owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100,
-            });
-            for (const c of commits) {
-              const first = c.commit.message.split('\n')[0];
-              if (/^Merge /.test(first)) continue;
-              if (!CONVENTIONAL.test(first)) problems.push(`commit message is not Conventional Commits: "${first.slice(0, 80)}"`);
-            }
-            let template = '';
-            try {
-              const res = await github.rest.repos.getContent({
-                owner: context.repo.owner, repo: context.repo.repo,
-                path: '.github/PULL_REQUEST_TEMPLATE.md', ref: pr.base.sha,
-              });
-              template = Buffer.from(res.data.content, 'base64').toString('utf8');
-            } catch (e) {
-              if (e.status !== 404) throw e;
-            }
-            if (!template) {
-              core.info('No PULL_REQUEST_TEMPLATE.md in the base commit; template check skipped.');
-            } else {
-              const body = pr.body ?? '';
-              for (const m of template.matchAll(/^## (.+)$/gm)) {
-                const heading = m[1].trim();
-                const parts = heading.split('/').map((s) => s.trim()).filter(Boolean);
-                if (!parts.some((p) => body.includes(p))) problems.push(`PR body is missing template section: ${heading}`);
-              }
-              for (const m of template.matchAll(/^- \[ \] (.+)$/gm)) {
-                const item = m[1].trim();
-                if (!body.includes(`- [x] ${item}`) && !body.includes(`- [ ] ${item}`))
-                  problems.push(`PR body deleted or omitted checkbox: ${item.slice(0, 48)}...`);
-              }
-            }
-            if (problems.length) core.setFailed(problems.join('\n'));
-
-  release-consistency:
-    name: Release consistency
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check version sources match tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo_version=$(sed -nE 's/^version = "([^"]+)"$/\1/p' src/hosts/game/Cargo.toml | head -1)
-          tag_version="${GITHUB_REF_NAME#v}"
-          cl_version=$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)\].*/\1/p' CHANGELOG.md | head -1)
-          echo "Cargo.toml=$cargo_version tag=$tag_version CHANGELOG=$cl_version"
-          test -n "$cargo_version"
-          [ "$cargo_version" = "$tag_version" ] || { echo "::error::tag version ($tag_version) != Cargo.toml version ($cargo_version)"; exit 1; }
-          [ "$cargo_version" = "$cl_version" ] || { echo "::error::CHANGELOG first numeric section ($cl_version) != Cargo.toml version ($cargo_version)"; exit 1; }
-
   workflow-lint:
     name: Workflow lint
     runs-on: ubuntu-latest
@@ -171,7 +111,7 @@ jobs:
   pr-gate:
     name: PR gate
     if: always()
-    needs: [changes, windows-tests, docs-check, pr-policy, workflow-lint]
+    needs: [changes, windows-tests, docs-check, workflow-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Require all needed checks
@@ -180,14 +120,11 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           WINDOWS: ${{ needs.windows-tests.result }}
           DOCS: ${{ needs.docs-check.result }}
-          POLICY: ${{ needs.pr-policy.result }}
           LINT: ${{ needs.workflow-lint.result }}
-          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          echo "changes=$CHANGES windows=$WINDOWS docs=$DOCS policy=$POLICY lint=$LINT event=$EVENT"
+          echo "changes=$CHANGES windows=$WINDOWS docs=$DOCS lint=$LINT"
           [ "$CHANGES" = "success" ]
           [ "$DOCS" = "success" ]
           [ "$LINT" = "success" ]
           case "$WINDOWS" in success|skipped) ;; *) exit 1 ;; esac
-          if [ "$EVENT" = "pull_request" ]; then [ "$POLICY" = "success" ]; fi

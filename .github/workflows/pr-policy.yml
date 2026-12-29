@@ -1,0 +1,57 @@
+name: PR policy
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-policy:
+    name: PR policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const CONVENTIONAL = /^(feat|fix|docs|chore|test|ci|refactor|perf|build|revert|style)(\([^)]+\))?!?: .+/;
+            const problems = [];
+            const pr = context.payload.pull_request;
+            if (!CONVENTIONAL.test(pr.title)) problems.push(`PR title is not Conventional Commits: "${pr.title}"`);
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100,
+            });
+            for (const c of commits) {
+              const first = c.commit.message.split('\n')[0];
+              if (/^Merge /.test(first)) continue;
+              if (!CONVENTIONAL.test(first)) problems.push(`commit message is not Conventional Commits: "${first.slice(0, 80)}"`);
+            }
+            let template = '';
+            try {
+              const res = await github.rest.repos.getContent({
+                owner: context.repo.owner, repo: context.repo.repo,
+                path: '.github/PULL_REQUEST_TEMPLATE.md', ref: pr.base.sha,
+              });
+              template = Buffer.from(res.data.content, 'base64').toString('utf8');
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            if (!template) {
+              core.info('No PULL_REQUEST_TEMPLATE.md in the base commit; template check skipped.');
+            } else {
+              const body = pr.body ?? '';
+              const localized = (text) => text.split('/').map((s) => s.trim()).filter(Boolean);
+              for (const m of template.matchAll(/^## (.+)$/gm)) {
+                const parts = localized(m[1]);
+                if (!parts.some((p) => body.includes(p))) problems.push(`PR body is missing template section: ${m[1].trim()}`);
+              }
+              for (const m of template.matchAll(/^- \[ \] (.+)$/gm)) {
+                const parts = localized(m[1]);
+                const kept = parts.some((item) => body.includes(`- [x] ${item}`) || body.includes(`- [X] ${item}`) || body.includes(`- [ ] ${item}`));
+                if (!kept) problems.push(`PR body deleted or omitted checkbox: ${m[1].trim().slice(0, 64)}...`);
+              }
+            }
+            if (problems.length) core.setFailed(problems.join('\n'));
