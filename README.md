@@ -3,7 +3,7 @@
 
 中文 · [English](README-en.md)
 
-[![MIT 许可证](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE) [![CI](https://github.com/baobaolaodie/gta6-netease-radio-native/actions/workflows/ci.yml/badge.svg)](https://github.com/baobaolaodie/gta6-netease-radio-native/actions/workflows/ci.yml) [![最新 Release](https://img.shields.io/github/v/release/baobaolaodie/gta6-netease-radio-native?style=flat)](https://github.com/baobaolaodie/gta6-netease-radio-native/releases/latest) ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-blue?style=flat)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE) [![CI](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml/badge.svg)](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml) [![最新 Release](https://img.shields.io/github/v/release/baobaolaodie/NetEase4GTA6?style=flat)](https://github.com/baobaolaodie/NetEase4GTA6/releases/latest) ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-blue?style=flat)
 
 在游戏外选歌，进游戏后用原版车载电台轮盘收听网易云音乐。适用于 Windows x64 上的 GTA VI 1.0.2.1 单人模式与 VODKA 0.9.1。
 
@@ -148,7 +148,7 @@ flowchart LR
 - 只在 GTA VI 1.0.2.1 + VODKA 0.9.1 单人环境中完成过实机验证；其他游戏版本、加载器或多人环境未测试，不保证可用。
 - 歌曲是否可播放取决于账号权限、版权、地区与网络；歌单中存在曲目不代表一定能播放。
 
-延迟测量与后续改进、其他问题与建议在 [GitHub Issues](https://github.com/baobaolaodie/gta6-netease-radio-native/issues) 中单独跟踪，本版本不承诺具体时间或结果。
+延迟测量与后续改进、其他问题与建议在 [GitHub Issues](https://github.com/baobaolaodie/NetEase4GTA6/issues) 中单独跟踪，本版本不承诺具体时间或结果。
 <!-- readme-skill:end known-issues -->
 
 <!-- readme-skill:begin documentation -->
