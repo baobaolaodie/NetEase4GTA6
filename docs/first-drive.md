@@ -1,31 +1,38 @@
-# 安装、升级与排错
+# 安装、升级与恢复
 
-[首页](../README.md) · [选歌与设置](settings.md) · [单局测试](playtest.md)
+[首页](../README.md) · [索引](index.md) · [设置](settings.md) · [故障排查](diagnostics.md) · [发行](release.md)
 
-## 开始前
+## 确认安装条件
 
-- 仅适用于 Windows 64 位、GTA VI 1.0.2.1 单人模式和 Vodka。其他游戏版本即使能加载 DLL，也可能无法注册电台。
-- 退出游戏和配置程序。升级前，把正在使用的 DLL、EXE 和 `config.ini` 备份到加载目录以外。存档按平时习惯另行备份，不需要交给模组。
-- 检查游戏目录下的 `vodka/mods/`。如有 `NetEaseStationProbe.asi`、`NetEaseRadio.asi`、`vi_radio.dll`、`vi_radio.asi`，先备份并移出。文件即使没有加载，存在于该目录也会阻止本台启动。不要删除其他模组所需的依赖。
+- 使用 Windows 64 位、GTA VI 1.0.2.1 单人模式和 Vodka。确认加载器能加载原生 DLL。无需改动其他模组的依赖。
+- 下载的是运行包才会有 `mods/`，文档包和源码压缩包都不能直接安装。核对[候选包校验值](release.md)，有出入就停止安装。
+- 退出游戏和配置工具。升级时把现有两个程序及 `config.ini` 备份到加载目录以外。游戏存档按平时习惯备份即可，不需要交给电台。
+- 检查 `vodka/mods/`。若存在 `NetEaseStationProbe.asi`、`NetEaseRadio.asi`、`vi_radio.dll` 或 `vi_radio.asi`，先备份并移出；仅禁用但保留同名文件也会阻止本台启动。
 
-## 放置文件
+## 只放两个程序
 
-解压已核验的发行包。**只复制下列两个文件**，缺少子目录就新建。不要把整个 `mods` 再放进 `vodka/mods`，也不要用空文件夹覆盖已有配置。
+路径从游戏目录开始。缺少 `NetEaseRadio/` 就新建。不要套两层 `mods/`，也不要覆盖整个数据目录。
 
 | 压缩包内 | 游戏目录下的最终位置 |
 | --- | --- |
 | `mods/NetEaseRadio.dll` | `vodka/mods/NetEaseRadio.dll` |
 | `mods/NetEaseRadio/NetEaseRadioWeb.exe` | `vodka/mods/NetEaseRadio/NetEaseRadioWeb.exe` |
 
-要核对文件，可在 PowerShell 中进入解压目录，运行 `Get-FileHash -Algorithm SHA256 .\mods\NetEaseRadio.dll, .\mods\NetEaseRadio\NetEaseRadioWeb.exe`，与 `SHA256SUMS.txt` 中对应两行比较。校验不一致就不要安装。包内清单用于检查文件完整性，不能代替来源核实。
+### 验证复制结果
 
-## 确认能收听
+在游戏的 `vodka` 目录打开 PowerShell，运行下列命令。与同版压缩包内 `SHA256SUMS.txt` 的两行结果逐项比较。清单可发现复制错误，不能代替来源核实。
 
-运行刚放好的配置工具，确认账号、歌单名和曲数。若改过选项，点「保存设置」。回到程序窗口按 Ctrl+C 退出，再启动游戏。上车确认原台可用，轮盘中新增一个红白音符。选中后等待下载，听到音乐再核对曲名。
+```powershell
+Get-FileHash -Algorithm SHA256 .\mods\NetEaseRadio.dll, .\mods\NetEaseRadio\NetEaseRadioWeb.exe
+```
 
-升级后想确认加载的是哪版，可查看 `vodka/mods/NetEaseRadio-native.log` 最后一次启动的 `NetEaseRadio native` 记录。不要用旧记录判断本次结果。
+## 首次启动
 
-## 按症状排查
+1. 打开刚放好的 `NetEaseRadioWeb.exe`，已有登录有效时无需重新扫码。浏览器未自动打开就复制程序窗口里的本机地址。
+2. 选一张有权限收听的普通歌单。看到名称和曲数后，按需调整[四项设置](settings.md)，点「保存设置」。在程序窗口按 Ctrl+C 退出。
+3. 启动游戏，先确认原台可用，再选择红白音符。第一次播放需等待整首下载。升级后如需确认实际版本，看 `vodka/mods/NetEaseRadio-native.log` 中最近一次 `NetEaseRadio native` 启动记录。
+
+## 常见问题
 
 | 现象 | 先做什么 |
 | --- | --- |
@@ -37,10 +44,15 @@
 | 有台无声或首播慢 | 先确认原台有声、任务未禁用电台。首次要下载整曲；若一直无声，退出游戏后检查登录、歌曲权限和网络，换一首可完整播放的歌。 |
 | 每次总从同一首开始 | 检查是否点过固定首曲或选了搜索单曲。要重回整张歌单，重新选择该歌单。 |
 
-如遇原台消失、持续串音、严重卡顿或崩溃，停止测试。反馈只需说明版本、操作、时间和现象；需要日志时按[诊断指引](development.md)截取并脱敏。**不要发送登录文件、完整配置目录、存档或私人歌单。**
+切回或暂停后出声慢，请先区分画面冻结、首声等待、同曲恢复和自然换曲。记录一次操作顺序即可，见[按现象定位](diagnostics.md)。不要在游戏中重新打开配置工具。
 
-## 卸载或恢复旧版
+## 停用、卸载和回退
 
-完全退出游戏及配置工具后，移出上表两个程序即可停用。要恢复旧版，放回同一版本的两个程序及备份的配置。无需覆盖游戏存档，也不必删除旧进度文件。
+| 目的 | 游戏和工具完全退出后 |
+| --- | --- |
+| 暂时停用 | 将 DLL 移到加载目录外。无需改动其他模组。 |
+| 恢复旧版 | 放回同一备份中的 DLL、EXE 和需要恢复的配置。不要回滚存档。 |
+| 卸载并保留设置 | 移出两个程序，保留 `NetEaseRadio/` 中的数据。 |
+| 不再保留登录 | 移除程序前先在工具里点「退出账号」，确认登出成功。仅删除程序不会清除本机登录。 |
 
-保留数据目录会保留本机登录和设置。共享电脑或准备删除工具时，若要清除登录，先在配置页点「退出账号」并确认成功。缓存不是离线曲库，可在程序完全退出后清理 `vodka/mods/NetEaseRadio/cache/`。
+`cookie.txt` 是明文登录凭据。不要上传它或整个配置目录。`cache/` 不是离线曲库，只在程序都已退出时清理。旧 `playback.state` 可保留，本版不读取。

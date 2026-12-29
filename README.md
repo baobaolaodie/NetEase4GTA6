@@ -1,21 +1,28 @@
 # GTA VI 网易云车载电台
 
-在游戏外选好网易云音乐，上车后从原版电台轮盘选择红白音符。新增一个电台，不占用原来的台位。用游戏的电台音量控制声音，不需要另开播放器。
+在游戏外选好歌单，上车后用原版轮盘收听。网易云有自己的红白音符台标，显示歌名和歌手，音量跟随游戏。无需常驻播放器、游戏内菜单或额外快捷键。
 
-**适用环境：** Windows 64 位 · GTA VI 1.0.2.1 单人模式 · Vodka。无需额外安装 ViceHook、VISE 或网易云桌面客户端。
+**适用环境**：Windows 64 位、GTA VI 1.0.2.1 单人模式、Vodka。需要网络和能播放所选歌曲的网易云账号；不依赖 ViceHook 或 VISE。
 
-**当前候选版本：0.2.0-rc7。** RC6 已通过一次本机实测。RC7 主要改进自然换曲、暂停后复用和单曲重播，已通过离线回归，尚未实机验收。首次选台仍需下载歌曲。[版本变化](CHANGELOG.md)
+> **版本状态**：0.2.0-rc7 已实测，首次播放、切回和暂停恢复仍有人感到慢。0.2.0-rc8.1 是未实机验证的候选版，不能保证解决这些延迟。[版本区别](CHANGELOG.md) · [实测依据](docs/performance.md)
 
+<!-- readme-skill:begin quick-start -->
 ## 第一次收听
 
-1. 关闭游戏，按[安装或升级](docs/first-drive.md)放好同一版本的两个程序。
-2. 运行 `NetEaseRadioWeb.exe`，按提示登录并点选歌单。等名称和曲数更新，在程序窗口按 **Ctrl+C** 退出。只关浏览器标签页不够。
-3. 进入游戏，打开车载收音机，从轮盘选择网易云。以后登录有效、不改设置时直接进游戏。
+```mermaid
+flowchart LR
+    A[放置两个程序] --> B[在网页登录并选歌单]
+    B --> C[退出配置程序]
+    C --> D[进游戏，用轮盘选台]
+```
 
-普通歌单默认从随机时刻开始。想每次从同一首歌的开头听，在配置页点那首歌即可。切到别台后进度怎么算，见[选歌与设置](docs/settings.md)。
+1. 关闭游戏，按[安装说明](docs/first-drive.md)复制同一版本的两个程序。升级只换程序，保留原数据目录。
+2. 运行 `NetEaseRadioWeb.exe`。按提示扫码，点歌单，等名称和曲数更新。只选歌单会随机切入，点具体歌曲会固定首曲。
+3. 回到程序窗口按 **Ctrl+C** 退出。只关浏览器标签页不够。
+4. 启动游戏，上车打开收音机，选择红白音符。首次选台才下载歌曲，可能需要等待。以后登录有效、不改设置时可以直接进游戏。
+<!-- readme-skill:end quick-start -->
 
-## 按需查阅
+## 使用和维护
 
-- [升级、无声排查、卸载与恢复](docs/first-drive.md) · [单局测试手册](docs/playtest.md)
-- [源码构建与提交](docs/development.md) · [运行设计](docs/integration.md) · [性能与测量](docs/performance.md)
-- [MIT 许可](LICENSE) · [来源与第三方声明](NOTICE.md)
+- [选歌、音质、切台和下车](docs/settings.md) · [无声排查、卸载与恢复](docs/first-drive.md) · [单局测试](docs/playtest.md)
+- [需求与证据索引](docs/index.md) · [开发和构建](docs/development.md) · [版本与发行](docs/release.md) · [来源与授权](NOTICE.md) · [MIT 许可](LICENSE)
