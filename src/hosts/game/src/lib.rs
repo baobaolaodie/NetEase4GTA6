@@ -1,4 +1,4 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
 #![allow(dead_code)]
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,58 +53,6 @@ pub fn our_dir() -> std::path::PathBuf {
     p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
-/// A path as the log shows it, without the player's Windows user name (logs get pasted into public issues): the profile
-/// folder reads %USERPROFILE%, and the name reads <user> wherever else it shows (C:\Users\<name>, Wine's \home\<name>,
-/// or any folder named like the profile).
-pub fn log_path(p: &std::path::Path) -> String {
-    let user = std::env::var("USERNAME").ok();
-    hide_user(p, std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).as_deref(), user.as_deref())
-}
-
-fn hide_user(p: &std::path::Path, home: Option<&std::path::Path>, user: Option<&str>) -> String {
-    use std::path::{Component, Prefix};
-    // \\?\C: is C: and \\?\UNC\server\share is \\server\share: the same folder either way
-    let key = |c: &Component| match c {
-        Component::Prefix(x) => match x.kind() {
-            Prefix::VerbatimDisk(d) | Prefix::Disk(d) => format!("{}:", (d as char).to_ascii_lowercase()),
-            Prefix::VerbatimUNC(s, h) | Prefix::UNC(s, h) => format!(r"\\{}\{}", s.to_string_lossy(), h.to_string_lossy()).to_lowercase(),
-            _ => c.as_os_str().to_string_lossy().to_lowercase(),
-        },
-        _ => c.as_os_str().to_string_lossy().to_lowercase(),
-    };
-    let parts: Vec<Component> = p.components().collect();
-    let hs: Vec<Component> = home.map(|h| h.components().collect()).unwrap_or_default();
-    // the profile's own folder name; a home of only a drive (or nothing) would match every path on it
-    let name = match hs.last() { Some(c @ Component::Normal(_)) => Some(key(c)), _ => None };
-    // the profile folder's name and the account name: they differ after a rename, or as C:\Users\Bob.PC
-    let names: Vec<String> = name.iter().cloned().chain(user.map(str::to_lowercase)).filter(|n| !n.is_empty()).collect();
-    let named = |n: &str| names.iter().any(|x| x == n);
-    let inside = name.is_some() && parts.len() >= hs.len() && parts.iter().zip(&hs).all(|(a, b)| key(a) == key(b));
-    let (mut out, skip) = if inside { (std::path::PathBuf::from("%USERPROFILE%"), hs.len()) } else { (std::path::PathBuf::new(), 0) };
-    let (mut normal, mut users) = (0, false);
-    for c in &parts[skip..] {
-        if let Component::Prefix(x) = c {
-            if let Prefix::UNC(s, h) | Prefix::VerbatimUNC(s, h) = x.kind() {
-                // a server or share named like the user: \\server\Bob
-                let hide = |n: &std::ffi::OsStr| {
-                    let n = n.to_string_lossy();
-                    if named(&n.to_lowercase()) { "<user>".to_string() } else { n.into_owned() }
-                };
-                out.push(format!(r"\\{}\{}", hide(s), hide(h)));
-                continue;
-            }
-        }
-        if let Component::Normal(_) = c {
-            normal += 1;
-            let k = key(c);
-            if (normal == 2 && users) || named(&k) { out.push("<user>"); continue; }
-            if normal == 1 && !inside { users = k == "users" || k == "home"; }
-        }
-        out.push(c.as_os_str());
-    }
-    out.display().to_string()
-}
-
 /// Full path of this DLL.
 pub fn our_path() -> std::path::PathBuf {
     let mut buf = [0u16; 1024];
@@ -112,9 +60,9 @@ pub fn our_path() -> std::path::PathBuf {
     std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]))
 }
 
-/// Code bytes of build 1.0.2.1 where this DLL hooks it (function entries and call instructions): (hits, sites) in the
-/// module at `base`. Runtimes patch other places in the image (larp: tex_lock and 13 loads); an earlier copy of this
-/// DLL leaves its music guard in, and another mod may hook a few of these, so most of them is enough (is_game).
+/// Code bytes of GTA VI 1.0.2.1 where this DLL hooks it (function entries and call instructions):
+/// (hits, sites) in the module at `base`. Other components may patch a few of these bytes, and an
+/// earlier copy of this DLL leaves its music guard behind, so most matches are enough (is_game).
 unsafe fn signature(base: usize, size: usize) -> (usize, usize) {
     let sites: Vec<(usize, Vec<u8>)> = vec![
         (silence::FN_CREATE_STREAM, silence::PROLOGUE.to_vec()),
@@ -197,9 +145,9 @@ unsafe fn pe_timestamp(base: usize) -> u32 {
 }
 
 pub fn image_base() -> usize { IMAGE.load(Ordering::SeqCst) }
-/// Wait (reads only) until the game has what the install steps use: the station list, the wheel's UI table and the
-/// icon slot table. Loaded from Larp\mods\ the DLL starts with the process, long before
-/// those exist; loaded into a running game they are all there at once. Returns the (current) radio object.
+/// Wait (reads only) until the game has what the install steps need: the station list, the wheel's
+/// UI table and the icon slot table. The runtime may start this DLL at process start, long before
+/// those exist; loaded into a running game they are all there at once. Returns the radio object.
 unsafe fn wait_ready(image: usize) -> Option<usize> {
     let t0 = std::time::Instant::now();
     let mut last = String::new();

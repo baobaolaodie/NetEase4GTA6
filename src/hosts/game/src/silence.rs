@@ -1,20 +1,13 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
-//! Our station must never get a music stream of its own while Spotify plays outside the game (since item 3 the guard
-//! passes them while inject.rs overwrites everything the station plays: set_pass). station::create_stream
-//! (image+0x245e150, `(station, request) -> stream or 0`) has nine call sites: the station's own ensure_streams
-//! (image+0x2199c0, four creates), the script-native radio paths (0x2460c80 via 0x451ea1e, 0x2461e60 via 0x4521508,
-//! the thunk 0x2460ba0 via 0x451e1de), a per-station loop (0x2460540 via 0x2462924) and 0x8084b9. Every one ignores
-//! or checks a null result. For our station the guard returns 0 on every path, including ensure_streams' fourth create
-//! (0x219b65): that one queues the station's next item (0x245e480 schedules it at the current stream's end time,
-//! stream +0x80) and is what started a VCRR song on every selection; 0x245e480 returns at once on null (test rdx).
-//! The old note "4th result goes unchecked, crash" was wrong; blocking it live on 2026-12-08 19:00 ran clean
-//! (~30 blocked calls/s, once per frame while the station is selected). D_KEEP can still name one return address to
-//! pass through (0 = none).
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
+//! Our station must not play a music stream of its own. While inject.rs supplies our audio through the
+//! game's mixer, set_pass(true) lets the clone's carrier stream through so the hook can overwrite it.
+//! `station::create_stream` (image+0x245e150) is called from several paths, and every caller tolerates a
+//! null result. Blocking the fourth create inside ensure_streams also keeps the game from queuing the
+//! station's next item (the template station's song) when the station is selected.
 //!
-//! The guard is a self-contained machine-code stub in its own page (no call into this DLL), so it stays in place when
-//! the DLL unloads and the next load adopts it. A DLL-side hook left a gap on every reload: with the station selected,
-//! ensure_streams retries the music create each frame and got a VCRR song in the ~1 s between unload and load
-//! (2026-12-08 18:49). The clone also stays on the wheel after an unload, so it keeps its guard.
+//! The guard is a self-contained machine-code stub on its own page (it never calls into this DLL), so it
+//! survives unload and is adopted by the next load. The clone stays on the wheel after unload, so the
+//! guard stays in place as well.
 use crate::{hook, log};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
@@ -102,9 +95,9 @@ pub unsafe fn install(image: usize, clone: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Item 3 (inject.rs): while our audio goes through the game, the clone needs a real music stream (the carrier our
-/// hook overwrites). pass = true points the guard's compare at a value no station has (1), so every create passes;
-/// false = the clone again (block all). The clone is read back from setup::CLONE.
+/// While inject.rs supplies our audio, the clone needs a real music stream (the carrier our hook overwrites).
+/// pass = true points the guard's compare at a value no station has (1), so every create passes;
+/// false restores the clone and blocks only our station.
 pub fn set_pass(pass: bool) {
     let page = GUARD.load(Ordering::SeqCst);
     if page == 0 { return; }

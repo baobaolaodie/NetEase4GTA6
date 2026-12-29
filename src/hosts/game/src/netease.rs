@@ -1,5 +1,5 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
-//! Only this module talks to the C++ engine. No desktop capture, mute hacks, or second queue.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
+//! Only this module talks to the C++ engine. Audio is supplied through the game's own mixer.
 use std::{ffi::{CStr, CString}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use crate::{game, icon, inject, log, songs};
 use crate::session_clock::{SessionClock, Phase};
@@ -67,7 +67,7 @@ fn clean(bytes: &[u8]) -> String {
     raw.split(|c: char| c.is_control() || matches!(c, '~' | '<' | '>')).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-const MIXER_GAP_GRACE_MS: u16 = 250;
+const MIXER_GAP_GRACE_MS: u16 = 250; // tolerate short callback gaps before treating the station as idle
 
 #[derive(Default)]
 struct Reception {

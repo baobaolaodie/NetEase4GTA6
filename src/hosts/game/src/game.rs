@@ -1,5 +1,5 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
-//! Game layout facts (Xbox Series build b99f876b hosted by larp). Offsets only; see ../PLAN.md.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
+//! Game layout facts for the supported GTA VI 1.0.2.1 (Xbox Series) image. Offsets only.
 //! All reads are raw and unchecked: callers only pass addresses that came from the game's own pointers.
 
 pub const GLOBAL_RVA: usize = 0xab5cdf8; // qword: pointer to the radio object R
@@ -35,10 +35,9 @@ pub fn station_count(r: usize) -> u32 { unsafe { rd(r + O_COUNT) } }
 pub fn wheel_count(r: usize) -> u32 { unsafe { rd(r + O_WHEEL) } }
 pub fn current_station(r: usize) -> usize { unsafe { rq(r + O_CUR) } }
 pub fn radio_on(r: usize) -> bool { unsafe { rb(r + O_ON) == 1 } }
-/// The player's vehicle radio emitter, driver or passenger (0 = not in a vehicle): 0x643e10, the lookup the game's own
-/// current-station code uses (0x643d90 -> 0x643db0), with the "player drives" bit given. The game passes R+0xFFF
-/// there, so its answer (R+0xF60, written at image+0xad8828) is 0 for a passenger.
-/// 0x643e10: vehicle+0x9c id -> 0x4dd3120 (table lookup) -> entity vcall +0x160 -> 0x4dd9c70(.., 0x6e24e5b7) + 0x70.
+/// The player's vehicle radio emitter (driver or passenger), or 0 when not in a vehicle.
+/// This is the lookup the game's own current-station code uses; the game passes R+0xFFF there,
+/// so its answer (R+0xF60) is 0 for a passenger.
 pub unsafe fn player_emitter(image: usize, r: usize) -> usize {
     let veh = rq(r + O_PLAYER_VEH);
     if veh == 0 { return 0; }
@@ -53,13 +52,6 @@ pub unsafe fn player_station(image: usize, r: usize) -> usize {
     let em = player_emitter(image, r);
     if em != 0 { return if rd(em + EM_STATE) == 2 { rq(em + EM_STATION) } else { 0 }; }
     current_station(r)
-}
-/// The station the player's car radio is tuned to, playing or not (emitter+0x1c0, as the wheel's song text helpers read
-/// it); without a vehicle emitter, R+0xF60.
-#[cfg(feature = "dev")]
-pub unsafe fn player_tuned(image: usize, r: usize) -> usize {
-    let em = player_emitter(image, r);
-    if em != 0 { rq(em + EM_STATION) } else { current_station(r) }
 }
 pub fn station_at(r: usize, i: usize) -> usize { unsafe { rq(r + O_LIST + 8 * i) } }
 pub fn station_hash(st: usize) -> u32 {

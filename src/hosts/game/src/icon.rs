@@ -1,20 +1,15 @@
-// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see ../LICENSE.
-//! Step 3: the wheel icon, in an icon slot of our own. The wheel resolves a row's 64-bit icon key through the asset
-//! registry (image+0x4f66960) to an 8-byte entry {texture description index : 12, ..., pack : byte 4, mip slot : u16 at
-//! +6}, reads the slot (`g_tex_mip_slots`, 16-byte entries {texture, u16 refs, u16 next free, residency bytes}) and draws
-//! that texture's view (+0x28). Our row (setup.rs, a row of our own) carries OWN_KEY, a key no pack has. Only the wheel's own two lookups (the row size,
-//! return address image+0x15be97c, and the draw, image+0x4037a2d) get our entry for it; the wheel's loaded checks
-//! (image+0x13b8a20 from LOADED_SITES) are told it is loaded. Every other caller sees an unknown key, as for any key no
-//! pack has: the game's texture cache falls back to its placeholder, its stream request for the key never completes,
-//! both harmless (the lab tests of 2026-12-14, D:\gta6-re\out\icon-notes.md).
-//! Our entry lives in a page of ours that is never freed and names a mip slot taken from the game's own allocator
-//! (image+0x55cc180, lock-free), holding our texture with a standing ref: nothing of the game's knows the entry, so
-//! nothing releases the slot (a save load released every game icon slot and left ours alone).
-//! The texture is made with the title's creation thunk (larp's `tex_create_thunk(owner, desc, 1, 2, placement, bind, 0,
-//! clear, 0, 0)`), placed over a buffer of ours holding 256x256 RGBA8 pixels in row-major layout (bind bit 5 -> D3D
-//! layout word 1 = linear, which larp uploads without detiling). The open wheel can retain that texture/view, so they
-//! stay stable; covers change the view's descriptor pointer (+0x18), never the descriptor records or resources a
-//! submitted draw might still use. Function addresses are this build's.
+// Adapted from c4k3ss/GTA-VI-Spotify-Radio v0.3.5 (MIT); see the repository root LICENSE.
+//! The wheel icon, in an icon slot of our own. The wheel resolves a row's 64-bit icon key through the
+//! asset registry (image+0x4f66960) to an 8-byte entry {texture description index, pack, mip slot}, reads
+//! the slot (`g_tex_mip_slots`, 16-byte entries) and draws that texture's view (+0x28). Our wheel row
+//! carries OWN_KEY, a key no pack has. Only the wheel's own lookup sites (LOOKUP_SITES) get our entry;
+//! the wheel's loaded checks (LOADED_SITES) are told it is loaded. Other callers see an unknown key, as
+//! for any key no pack has.
+//! Our entry lives in a page that is never freed and names a mip slot from the game's allocator
+//! (image+0x55cc180), holding our texture with a standing ref: nothing in the game knows the entry, so
+//! the slot is never released.
+//! The texture is created through the title's creation thunk (FN_CREATE) over a buffer of 256x256 RGBA8
+//! pixels in row-major layout. The open wheel can retain the texture/view, so they stay stable.
 use crate::game::*;
 use crate::{hook, log, probe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,7 +43,7 @@ const LOADED_SITES: [usize; 3] = [0x13b88dc, 0x22cad08, 0x15be7a6];
 pub const OWN_KEY: u64 = 0x60ce_ee34_78bc_b5ae;
 pub const W: usize = 256; pub const H: usize = 256; pub const PIXELS: usize = W * H * 4;
 
-/// Desired content: the base Spotify texture or a cover. The slot itself always holds ICON_TEX.
+/// Desired content: the station texture or a cover. The slot itself always holds ICON_TEX.
 pub static TEX: AtomicUsize = AtomicUsize::new(0);
 pub static ICON_TEX: AtomicUsize = AtomicUsize::new(0);
 // Original descriptor record of the stable view, restored when a song has no artwork.
@@ -70,14 +65,13 @@ static PATCHES: Mutex<Vec<(usize, Vec<u8>, Vec<u8>)>> = Mutex::new(Vec::new());
 static KEEP: Mutex<()> = Mutex::new(());
 /// Every texture we made: never taken for the game's own.
 static OURS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-/// Covers (art.rs): each its own pixel buffer and texture, kept for when the cover comes back (the next song of the
-/// album). larp reads a texture's pixels when a view is made over them, at the next frame's submission at the latest;
-/// once MAX_COVERS are kept, the one shown longest ago gets the new cover's pixels and a new texture over them (its
-/// pixels were read MAX_COVERS covers ago, a minute or more). The buffer written is never the one on the wheel.
+/// Covers: each has its own pixel buffer and texture, kept for when the cover returns. The runtime reads a
+/// texture's pixels when a view is made over them; once MAX_COVERS exist, the least recently shown one
+/// (never the one on the wheel) is reused.
 struct Cover { hash: u64, buf: usize, tex: usize, used: u64 }
 struct Art {
-    want: Option<Option<(u64, Vec<u8>)>>, // asked for, not shown yet: Some(None) = the Spotify icon
-    shown: Option<u64>,                    // the cover on the wheel (None: the Spotify icon)
+    want: Option<Option<(u64, Vec<u8>)>>, // asked for, not shown yet: Some(None) = the station icon
+    shown: Option<u64>,                    // the cover on the wheel (None: the station icon)
     covers: Vec<Cover>,
     uses: u64,
     at: Option<Instant>,
@@ -112,10 +106,10 @@ unsafe extern "system" fn loaded_hook(obj: u64, a2: u64, ret: usize) -> u64 {
     f(obj, a2)
 }
 
-/// Read-only readiness check (start-up from Larp\mods\): the texture slot table exists.
+/// Read-only readiness check (the runtime may start this DLL early): the texture slot table exists.
 pub unsafe fn ready(image: usize) -> bool { rq(image + G_SLOTS) != 0 }
 
-/// larp's `tls_ready`: the title's TLS block for this thread, made if its byte +8 is still 0.
+/// Initialize the title's TLS block for this thread if its byte +8 is still 0.
 unsafe fn tls_ready(image: usize) {
     // once per thread: the check below does not always see the block init made, and init must not run on every keep()
     thread_local! { static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -153,17 +147,13 @@ unsafe fn game_icons_loaded(image: usize) -> bool {
     false
 }
 
-/// rage_tex_desc: the game's 256 x 256 station icon class with the format changed to R8G8B8A8_UNORM (0x1c) and the
-/// swizzle byte (+8) zeroed: tex_desc_to_d3d_desc then writes layout word 0x100 (swizzle 0), larp's linear layout (rows
-/// aligned to 256 bytes: our 1024-byte rows as they are). A nonzero swizzle gives 0x100|swizzle, tiled.
+/// The game's 256 x 256 station icon texture description with format R8G8B8A8_UNORM (0x1c) and swizzle 0:
+/// the D3D description then has layout word 0x100, linear rows (our 1024-byte rows as they are).
 const DESC: [u8; 16] = [0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x01, 0x1c, 0x00, 0x00, 0x01, 0x00, 0x40, 0x00, 0x00, 0x00];
 const BIND: u64 = 8; // shader resource, as the mip sites pass it
 
-/// Every buffer handed to title code is this big and zeroed past what it is known to use, so a title function that
-/// reads or writes further than that stays inside it. tex_desc_to_d3d_desc writes 64 bytes (its last store is a zero
-/// qword at +0x38), not the 56 this DLL gave it up to v0.3.0: the 8 bytes past the end zeroed whatever the compiler
-/// put next on the stack. The rustc 1.93 builds put nothing that mattered there; the rustc 1.100 release build put our
-/// wheel row there, and read address 0x8 a few lines later (the v0.3.0 crash as the game world loads, issue #1).
+/// Buffers handed to title code are oversized and zeroed past what it is known to use, so an unexpected
+/// write stays inside. tex_desc_to_d3d_desc writes 64 bytes (its last store is a zero qword at +0x38).
 const SPARE: usize = 256;
 
 /// The title wrote into the spare part of a buffer (past `used` bytes, all zeros before): logged once per call site.
@@ -173,8 +163,8 @@ fn spare_used(what: &str, buf: &[u8], used: usize) {
     }
 }
 
-/// A texture of ours over `buf` (PIXELS bytes, filled before: the view's creation is when larp reads them), `owner` the
-/// icon key it is made for. 0 = failed.
+/// A texture of ours over `buf` (PIXELS bytes, filled before: the runtime reads them when the view is
+/// created), `owner` the icon key it is made for. 0 = failed.
 unsafe fn create_over(image: usize, buf: usize, owner: u64) -> usize {
     let mut desc = [0u8; SPARE];
     desc[..DESC.len()].copy_from_slice(&DESC);
@@ -214,21 +204,20 @@ unsafe fn steer_view(view: usize, left: usize, record: usize) -> usize {
     if retarget_view(view, record) { record } else { left }
 }
 
-/// art.rs: show this cover (`hash` of its pixels; 256x256 RGBA8, PIXELS bytes) on the wheel, or the Spotify icon again
-/// (None). keep() does it.
+/// Show this cover (`hash` of its pixels; 256x256 RGBA8, PIXELS bytes) on the wheel, or None for the
+/// station icon. keep() applies it.
 pub fn show_art(cover: Option<(u64, Vec<u8>)>) {
     if cover.as_ref().is_some_and(|(_, p)| p.len() != PIXELS) { return; }
     if let Ok(mut a) = ART.lock() { a.want = Some(cover); }
 }
 
-/// What the wheel shows or is about to: the hash of a cover, or None for the Spotify icon. A cover that could not be
-/// made is not shown, so art.rs asks for it again at its next read.
+/// What the wheel shows or is about to: the hash of a requested cover, or None for the station icon.
 pub fn art_target() -> Option<u64> {
     let Ok(a) = ART.lock() else { return None };
     match &a.want { Some(w) => w.as_ref().map(|(h, _)| *h), None => a.shown }
 }
 
-/// The cover art.rs asked for, made into a texture whose view record keep() then puts in our texture's view.
+/// The requested cover, made into a texture whose view record keep() puts in our texture's view.
 unsafe fn art(image: usize) {
     let icon = ICON_TEX.load(Ordering::SeqCst); if icon == 0 { return; }
     let Ok(mut a) = ART.lock() else { return };
@@ -237,7 +226,7 @@ unsafe fn art(image: usize) {
     a.at = Some(Instant::now());
     let Some((hash, px)) = want else {
         a.shown = None;
-        if TEX.swap(icon, Ordering::SeqCst) != icon { log("icon: no cover: the Spotify icon again"); }
+        if TEX.swap(icon, Ordering::SeqCst) != icon { log("icon: no cover: the station icon again"); }
         return;
     };
     a.uses += 1;
@@ -386,7 +375,7 @@ pub unsafe extern "system" fn vi_icon_install(_: *const u64) -> u32 {
         log("icon: already installed"); return 0;
     }
     let data = load_pixels();
-    // the title's thread-local block, as larp makes it before calling title code from its own threads
+    // the title's thread-local block, as the runtime does before calling title code from its own threads
     tls_ready(image);
     // our row must be answered before anything is made, so a failed try leaves nothing behind (lib.rs retries 8)
     if !crate::setup::row_in() { log("icon: our UI row is not in"); return 8; }
@@ -394,7 +383,7 @@ pub unsafe extern "system" fn vi_icon_install(_: *const u64) -> u32 {
     let buf = VirtualAlloc(std::ptr::null(), 0x40000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
     if buf == 0 { return 4; }
     std::ptr::copy_nonoverlapping(data.as_ptr(), buf as *mut u8, PIXELS);
-    // the D3D description the title derives: word 11 is the layout; 0x100 = swizzle 0 = larp's linear rows
+    // the D3D description the title derives: word 11 is the layout; 0x100 = swizzle 0 = linear rows
     let mut d3d = [0u32; SPARE / 4]; // the title writes 64 bytes (16 words); see SPARE
     let mut desc = [0u8; SPARE];
     desc[..DESC.len()].copy_from_slice(&DESC);
@@ -425,11 +414,11 @@ pub unsafe extern "system" fn vi_icon_install(_: *const u64) -> u32 {
     0
 }
 
-/// Undo: the hooks stop answering, then come out (our row's key is unknown again: a blank icon; on an unload setup.rs
-/// takes our row out first). Our page, slot and textures stay: the game may still hold the entry's address or our
-/// texture.
-/// Live calls only (the export, or DllMain on FreeLibrary, where inject.py unload has stopped our threads first): it
-/// waits for a running keep() to finish, and takes PATCHES, either of which a thread killed at process exit could hold.
+/// Undo: the hooks stop answering, then come out (our row's key is unknown again: a blank icon; on an
+/// unload setup.rs takes our row out first). Our page, slot and textures stay: the game may still hold the
+/// entry's address or our texture.
+/// Live calls only: it waits for a running keep() to finish and takes PATCHES, either of which a thread
+/// killed at process exit could hold.
 pub unsafe extern "system" fn vi_icon_remove(_: *const u64) -> u32 {
     // never installed (icon decoding failed, or start-up stopped early, e.g. on another game build): touch nothing
     if PATCHES.lock().map(|p| p.is_empty()).unwrap_or(true) { return 0; }
