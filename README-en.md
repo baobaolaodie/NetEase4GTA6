@@ -171,7 +171,7 @@ Environment, build, and test commands are in the [development guide](docs/develo
 <!-- readme-skill:begin license-acknowledgements -->
 ## License and acknowledgements
 
-This project is released under the [MIT License](LICENSE). Sign-in, playlists, the playback queue, the web UI, and part of the tests are adapted from [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio); the in-game station, text, icon, and audio integration are adapted from [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985). Third-party copyrights and licenses:
+This project is released under the [MIT License](LICENSE). Sign-in, playlists, the playback queue, the web UI, and part of the tests are adapted from [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio) (Portions Copyright (c) 2026 VideoStarVox); the in-game station, text, icon, and audio integration are adapted from [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985) (Portions Copyright (c) 2026 c4k3ss). Third-party copyrights and licenses:
 
 - [JSON for Modern C++ 3.11.3](https://github.com/nlohmann/json): Copyright (c) 2013-2023 Niels Lohmann, MIT.
 - [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library): Copyright (c) Project Nayuki, MIT.

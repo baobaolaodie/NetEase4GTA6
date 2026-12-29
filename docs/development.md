@@ -162,7 +162,7 @@ flowchart LR
 - [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library)（`third_party/qrcodegen`）：MIT，Copyright (c) Project Nayuki，完整许可声明在源文件头部。
 - Rust 直接依赖：`sha2` 0.10.9、`windows-sys` 0.59.0；传递依赖与精确版本见 `src/hosts/game/Cargo.lock`。各依赖以 MIT 或 Apache-2.0 许可分发，版权归各自作者所有。
 - 红白台标的白色音符路径沿用原项目 `assets/logo.svg`。
-- 登录、歌单、播放队列、网页与部分测试改编自 [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio)；游戏内电台、文字、图标与音频接入改编自 [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985)，版权声明合并于根目录 [LICENSE](../LICENSE)。
+- 登录、歌单、播放队列、网页与部分测试改编自 [VideoStarVox/gtavi-netease-radio](https://github.com/VideoStarVox/gtavi-netease-radio)；游戏内电台、文字、图标与音频接入改编自 [c4k3ss/GTA-VI-Spotify-Radio v0.3.5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/tree/e4099d3ca79f3c9f603d2851c61df50b2a107985)，版权声明见 [README](../README.md) 的「许可证与致谢」与根目录 [LICENSE](../LICENSE)。
 
 接口资料（不是运行依赖，游戏端不加载 ViceHook 或 VISE）：
 
