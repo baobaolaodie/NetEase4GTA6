@@ -22,7 +22,8 @@ pub(crate) const FRAMES: usize = 256;
 /// Wave player +0xec (f32): the wave's headroom in dB, from its AWC channel header (s16 in 1/100 dB).
 /// The game plays a wave at -headroom, and its own radio songs are mastered so that file loudness minus
 /// headroom matches the game's loudness target. Our audio inherits the carrier song's headroom, so each
-/// block we write is raised by it and plays as loud as the game's own stations.
+/// block we write is raised by it; the source audio is not loudness-normalized, so it matches the game's
+/// stations only when the source is already at the game's target loudness.
 pub(crate) const WP_HEADROOM: usize = 0xec;
 const HEADROOM_MAX: f32 = 24.0;          // dB; anything else read there = not a headroom, leave the block as it is
 
