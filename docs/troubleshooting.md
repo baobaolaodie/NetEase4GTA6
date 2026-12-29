@@ -44,7 +44,7 @@
 - 确认网易云账号仍处于登录状态、歌单已经载入。歌曲可能因为版权、账号权限或服务端限制无法获取播放地址，这时换一首歌或换一张歌单再试。
 - 查看配置工具日志 `mods\NetEaseRadio\NetEaseRadio.log` 与游戏端日志 `mods\NetEaseRadio-native.log`：
   - `Playlist loaded` 表示队列已经载入；`Account verified` 表示账号验证成功。
-  - `Audio wait: url=... download+submit=...` 记录当前曲目取地址和下载并提交解码器的耗时。
+  - `Audio wait: url=... download+submit=...` 记录当前曲目取地址和下载并提交解码器的耗时（仅在取源成功且总耗时不少于 250 ms 时记录）。
   - `first decoded PCM block observed after ... ms from latest request` 表示本局第一次有非零音频块被游戏混音器取走（每局只记录一次）。
 - 如果日志完全没有取音或选台记录，请确认是通过轮盘手动选择了本台，并重新提供脱敏日志。
 

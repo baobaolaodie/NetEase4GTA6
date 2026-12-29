@@ -107,12 +107,12 @@ build-game.ps1     构建游戏 DLL（-Test 运行相关测试）
 | `radio ready after N s` | 等待游戏电台与界面就绪的时间 |
 | `native wheel <旧> -> <新>; icon status ...` | 独立电台槽位注册完成；图标状态与后续 `icon:` 行说明台标安装 |
 | `Account verified` / `Playlist loaded` | 账号验证成功 / 队列加载完成（配置工具日志） |
-| `Audio wait: url=<ms> download+submit=<ms>` | 冷启动取源路径中，取音频地址与整曲下载并提交解码器的分段耗时（配置工具日志） |
-| `Audio preparation superseded after <ms> ms` | 某次当前曲目准备被切台、暂停、退出或播放代次变化取代；行内不标阶段，也不代表已下载完成 |
-| `first player station selection observed at +<ms> ms` | 游戏侧首次观察到玩家选择本台 |
-| `mixer requesting NetEase at +<ms> ms` / `mixer idle after <ms> ms without callback at +<ms> ms` | 游戏混音器开始/停止向本台取音；离台判定有 250 ms 宽限 |
-| `radio clock: <状态> at +<ms> ms` | 游戏暂停/加载等状态的切换时间点 |
-| `first decoded PCM block observed after <ms> ms from latest request` | 本局首次有非零 PCM 被混音器取走；每局只记录一次 |
+| `Audio wait: url=<N>ms download+submit=<N>ms` | 冷启动取源路径中，取音频地址与整曲下载并提交解码器的分段耗时；仅在取源成功且总耗时 ≥250 ms 时记录（配置工具日志） |
+| `Audio preparation superseded after <N> ms` | 某次当前曲目准备被切台、暂停、退出或播放代次变化取代；行内不标阶段，也不代表已下载完成 |
+| `first player station selection observed at +<N> ms` | 游戏侧首次观察到玩家选择本台 |
+| `mixer requesting NetEase at +<N> ms` / `mixer idle after <N> ms without callback at +<N> ms` | 游戏混音器开始/停止向本台取音；离台判定有 250 ms 宽限 |
+| `radio clock: <状态> at +<N> ms` | 游戏暂停/加载等状态的切换时间点 |
+| `first decoded PCM block observed after <N> ms from latest request` | 本局首次有非零 PCM 被混音器取走；每局只记录一次 |
 
 日志路径：配置工具日志在数据目录的 `NetEaseRadio.log`（本机时间前缀 `[时:分:秒.毫秒]`）；游戏端日志在 DLL 同目录的 `NetEaseRadio-native.log`，行中的 `at +N ms` 以模组本次控制线程启动为起点。两个进程的时钟不同，不能直接相减。日志不包含账号昵称、歌单名、曲名或音频 URL，但在反馈前仍应检查并删除本机路径等无关信息。
 
