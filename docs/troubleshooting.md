@@ -54,7 +54,7 @@
 - 游戏暂停或加载时节目时间会立即冻结；切走或关台后的时间处理由 `live_radio` 决定（继续计时或冻结进度）。如果希望离台期间保持节目位置不变，请在配置工具中把「切走或关台后」改为「冻结进度」。
 - 日志里 `mixer requesting NetEase at +N ms` 表示游戏混音器开始向本台取音，`mixer idle after 250 ms without callback at +N ms` 表示连续 250 毫秒没有新的取音请求后判定为空闲；`radio clock: Paused/Running at +N ms` 记录暂停与恢复的时间点。
 - `Audio preparation superseded after N ms` 表示某次当前曲目准备被切台、暂停、退出或播放代次变化打断；这一行不说明已经下载完成。
-- 当前版本仍采用整曲下载后播放，没有边下边播；降低音质可以缩短下载时间。延迟测量与后续改进请在 [GitHub Issues](https://github.com/baobaolaodie/gta6-netease-radio-native/issues) 中查看或反馈。
+- 当前版本仍采用整曲下载后播放，没有边下边播；降低音质可以缩短下载时间。延迟测量与后续改进请在 [GitHub Issues](https://github.com/baobaolaodie/NetEase4GTA6/issues) 中查看或反馈。
 
 ## 自然换曲是否重新下载
 
@@ -78,7 +78,7 @@
 - 游戏端日志还可能包含 `native wheel ...`、`setup wall time ...`、`icon: ...` 等状态行，用于确认电台和图标注册进度。
 - 反馈问题时请附上：Windows 版本、游戏版本、VODKA 版本、模组版本、复现步骤、期望结果与实际结果，以及**脱敏后**的相关日志行。
 - 不要上传 `cookie.txt`、登录凭据或 token、完整日志、账号昵称、歌单内容或歌曲 URL；分享日志前请删除本机用户名、路径中的个人信息和任何链接。
-- 也可以在 [GitHub Issues](https://github.com/baobaolaodie/gta6-netease-radio-native/issues) 中提交问题报告；安全漏洞请按[安全策略](../SECURITY.md)私下报告。
+- 也可以在 [GitHub Issues](https://github.com/baobaolaodie/NetEase4GTA6/issues) 中提交问题报告；安全漏洞请按[安全策略](../SECURITY.md)私下报告。
 
 ## 仍然无法解决
 
