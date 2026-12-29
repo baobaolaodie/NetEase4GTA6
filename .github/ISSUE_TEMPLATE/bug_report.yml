@@ -1,0 +1,83 @@
+name: 问题报告 / Bug report
+description: 报告模组的行为异常 / Report a problem with the mod
+title: "[bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有 issue，避免重复。 / Please search existing issues before filing.
+
+        **不要上传** `cookie.txt`、登录凭据或 token、完整日志、账号昵称与歌单信息；分享日志或截图前请删除账号、歌曲 URL 与本机用户名。 / **Do not upload** `cookie.txt`, credentials or tokens, full logs, account nicknames, or playlist contents. Remove account names, track URLs, and local user names before sharing logs or screenshots.
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为 / Actual behavior
+      description: 发生了什么 / What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为 / Expected behavior
+      description: 应该发生什么 / What should have happened
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 尽量给出最小复现步骤 / Minimal steps that reproduce the issue
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: 影响 / Impact
+      options:
+        - 阻塞（无法继续）/ Blocking (cannot continue)
+        - 降级（功能部分失效）/ Degraded (partial functionality)
+        - 轻微 / Minor
+      default: 2
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境 / Environment
+      description: 用于定位问题的版本与运行环境 / Versions and runtime context
+      placeholder: |
+        - 模组版本 / Mod version:
+        - 游戏版本 / Game version (e.g. 1.0.2.1):
+        - 加载器 / Loader (e.g. VODKA 0.9.1):
+        - Windows 版本 / Windows version:
+        - 安装位置说明 / Install location (generic description):
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / Logs
+      description: 相关日志片段；请先删除账号、URL、本机用户名等隐私信息 / Relevant log snippets; redact account names, URLs, and local user names
+      render: shell
+  - type: textarea
+    id: additional
+    attributes:
+      label: 其他 / Additional context
+      description: 截图或补充说明 / Screenshots or extra details
+  - type: checkboxes
+    id: duplicates
+    attributes:
+      label: 查重 / Duplicate check
+      options:
+        - label: 我已搜索既有 issue / I have searched existing issues
+          required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私确认 / Privacy confirmation
+      options:
+        - label: 我已确认内容中不含 cookie、登录凭据、账号或歌单信息 / I confirm the report contains no cookies, credentials, account, or playlist information
+          required: true
