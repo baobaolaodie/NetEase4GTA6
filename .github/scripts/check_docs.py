@@ -4,6 +4,8 @@
 Checks:
   1. Local Markdown links and heading anchors resolve.
   2. README.md (Chinese) and README-en.md (English) share the same structure.
+  3. Bilingual document pairs share line counts, language switchers, and language purity.
+  4. README managed-region markers are paired and match across languages.
 """
 import re
 import sys
@@ -246,10 +248,97 @@ def check_readme_parity():
         print("PASS: README.md and README-en.md structural parity")
 
 
+BILINGUAL_PAIRS = [
+    ("README.md", "README-en.md"),
+    ("CONTRIBUTING.md", "CONTRIBUTING-en.md"),
+    ("SECURITY.md", "SECURITY-en.md"),
+    ("CODE_OF_CONDUCT.md", "CODE_OF_CONDUCT-en.md"),
+]
+SWITCHER = re.compile(r"^[A-Za-z\u4e00-\u9fff]+ · \[[^\]]+\]\([^)]+\)$")
+ALLOWED_EN_CJK = re.compile(r"中文|简体中文|网易云音乐|網易雲音樂")
+LONG_EN = re.compile(r"(?:[A-Za-z][A-Za-z0-9'’_-]*[ ,;:.!?]+){12,}[A-Za-z][A-Za-z0-9'’_-]*")
+MANAGED = re.compile(r"<!--\s*readme-skill:(begin|end)\s+([a-z0-9]+(?:-[a-z0-9]+)*)\s*-->")
+
+
+def check_bilingual_pairs():
+    before = len(errors)
+    for zh_name, en_name in BILINGUAL_PAIRS:
+        zh = ROOT / zh_name
+        en = ROOT / en_name
+        if not zh.exists() or not en.exists():
+            errors.append(f"bilingual pair is incomplete: {zh_name} / {en_name}")
+            continue
+        ztext = zh.read_text(encoding="utf-8")
+        etext = en.read_text(encoding="utf-8")
+        zlines = len(ztext.splitlines())
+        elines = len(etext.splitlines())
+        if abs(zlines - elines) > 10:
+            errors.append(f"bilingual line-count mismatch: {zh_name}={zlines}, {en_name}={elines} (max 10)")
+        for path, text, other in ((zh, ztext, en_name), (en, etext, zh_name)):
+            head = text.splitlines()[:8]
+            if not any(SWITCHER.match(line.strip()) and other in line for line in head):
+                errors.append(f"{rel(path)}: missing language switcher line with current language and link to {other}")
+        for no, line in enumerate(etext.splitlines(), 1):
+            if re.search(r"[\u3400-\u9fff]", ALLOWED_EN_CJK.sub("", line)):
+                errors.append(f"{en_name}:{no}: unexpected Chinese text in English file")
+        for no, line in enumerate(ztext.splitlines(), 1):
+            cleaned = re.sub(r"`[^`]*`", " ", line)
+            cleaned = re.sub(r"\]\([^)]*\)", "]", cleaned)
+            cleaned = re.sub(r"https?://\S+", " ", cleaned)
+            if LONG_EN.search(cleaned):
+                errors.append(f"{zh_name}:{no}: long English sentence in Chinese file")
+    if len(errors) == before:
+        print("PASS: bilingual document pairs and language switchers checked")
+
+
+def check_readme_markers():
+    before = len(errors)
+    ids = {}
+    for name in ("README.md", "README-en.md"):
+        path = ROOT / name
+        if not path.exists():
+            continue
+        seen = []
+        active = None
+        valid = True
+        for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            m = MANAGED.search(line)
+            if not m:
+                continue
+            kind, mid = m.groups()
+            if kind == "begin":
+                if active is not None:
+                    errors.append(f"{name}:{no}: nested managed region {mid}")
+                    valid = False
+                if mid in seen:
+                    errors.append(f"{name}:{no}: duplicate managed region {mid}")
+                    valid = False
+                active = mid
+            else:
+                if active != mid:
+                    errors.append(f"{name}:{no}: unmatched managed end {mid}")
+                    valid = False
+                active = None
+                seen.append(mid)
+        if active is not None:
+            errors.append(f"{name}: unclosed managed region {active}")
+            valid = False
+        ids[name] = seen if valid else None
+    if "README.md" in ids and ids["README.md"] is not None:
+        if not ids["README.md"]:
+            errors.append("README.md: no managed-region markers found")
+        elif ids.get("README-en.md") is not None and set(ids["README.md"]) != set(ids["README-en.md"]):
+            errors.append("README managed-region IDs differ: README.md=" + repr(sorted(set(ids["README.md"]))) + " README-en.md=" + repr(sorted(set(ids["README-en.md"]))))
+    if len(errors) == before:
+        print("PASS: README managed-region markers checked")
+
+
 def main():
     files = markdown_files()
     count = check_links(files)
     check_readme_parity()
+    check_bilingual_pairs()
+    check_readme_markers()
     if errors:
         for e in errors:
             print("ERROR: " + e)

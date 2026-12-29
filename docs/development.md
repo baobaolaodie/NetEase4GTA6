@@ -107,7 +107,7 @@ flowchart LR
 - `pr-policy.yml`：检查 PR 标题与每条提交首行是否符合 Conventional Commits，并检查 PR 正文是否保留 `.github/PULL_REQUEST_TEMPLATE.md` 的章节与自查项；模板从 base commit 读取。
 - `release.yml`：由 tag `v*` 或在 `main` 上手动触发，校验版本、构建、打包并创建草稿 Release。
 - 分支保护使用的必需检查是 `PR gate` 与 `PR policy`。`Windows x64 tests` 使用固定版本 Rust `1.100.1`、缓存 `build/cargo` 与 `build/rust`，并通过 Chocolatey 安装 FFmpeg。
-- `check_docs.py` 只做离线静态检查：所有 Markdown 的本地链接与标题锚点，以及中英文 README 的结构一致性（标题层级、列表与表格形状、代码块与 Mermaid 结构、图片、链接、HTML 标签）。它不检查外部 URL 是否可访问，也不替代渲染检查。
+- `check_docs.py` 只做离线静态检查：所有 Markdown 的本地链接与标题锚点，中英文 README 的结构一致性（标题层级、列表与表格形状、代码块与 Mermaid 结构、图片、链接、HTML 标签），成对双语文档的行数镜像、语言切换器与语言纯度，以及 README 的 managed-region 标记配对与 ID 一致性。它不检查外部 URL 是否可访问，也不替代渲染检查。
 
 ## 日志与诊断
 
