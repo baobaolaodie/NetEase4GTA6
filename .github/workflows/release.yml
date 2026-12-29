@@ -85,17 +85,24 @@ jobs:
           if (Test-Path $zip) { Remove-Item $zip }
           Compress-Archive -Path "$stage/*" -DestinationPath $zip
           "ZIP=$zip" >> $env:GITHUB_OUTPUT
-      - name: Write release notes from CHANGELOG
+      - name: Write release notes from CHANGELOG and GitHub
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $ver = $env:VERSION
           $text = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
           $pattern = '(?ms)^## \[' + [regex]::Escape($ver) + '\][^\r\n]*\r?\n(.*?)(?=^## |\z)'
           $m = [regex]::Match($text, $pattern)
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $ver" }
-          $notes = $m.Groups[1].Value.Trim()
+          $section = $m.Groups[1].Value.Trim()
+          $json = gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=v$ver"
+          if ($LASTEXITCODE -ne 0) { throw 'failed to generate release notes from GitHub' }
+          $generated = ($json | ConvertFrom-Json).body
+          if (-not $generated) { throw 'GitHub returned empty release notes' }
+          $notes = $section + "`n`n---`n`n" + $generated.Trim() + "`n"
           [System.IO.File]::WriteAllText((Join-Path $PWD 'release-notes.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
       - name: Create draft GitHub Release
         shell: pwsh
