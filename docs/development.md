@@ -6,18 +6,26 @@
 
 ## 组件与数据流
 
-发行物由两个程序组成：游戏内模组 `NetEaseRadio.dll`（Rust 适配层 + C++ 引擎）与游戏外配置工具 `NetEaseRadioWeb.exe`（C++ 引擎 + 本地网页服务）。两者通过同一个数据目录协作，但不共享内存：
+发行物由两个程序组成：游戏内模组 `NetEaseRadio.dll`（Rust 适配层 + C++ 引擎）与游戏外配置工具 `NetEaseRadioWeb.exe`（C++ 引擎 + 本地网页服务）。两者通过同一个数据目录协作，但不共享内存。下图概括主要数据流：
 
-```text
-浏览器 ── HTTP/JSON（127.0.0.1）──> NetEaseRadioWeb.exe
-                                       │
-                          config.ini / cookie.txt / cache/
-                                       │（同一数据目录，独占锁）
-VODKA ─ 加载 NetEaseRadio.dll ──> Rust 适配层 + C++ RadioEngine
-                                       │
-                            网易云 API / CDN（取地址、整曲下载）
-                                       │
-                     Media Foundation 解码 → PCM 环形缓冲 → 游戏混音器
+```mermaid
+flowchart LR
+    B[浏览器] -->|本地 HTTP 与 JSON| W[NetEaseRadioWeb.exe]
+    W -->|保存设置与登录凭据| D[数据目录]
+    V[VODKA 与游戏] -->|加载 NetEaseRadio.dll| R[Rust 适配层与 C++ RadioEngine]
+    D -->|读取配置与凭据| R
+    R -->|获取音频地址并下载整曲| N[网易云 API 与 CDN]
+    N -->|音频地址与音频文件| R
+    R -->|写入整曲缓存| D
+    R -->|解码后的 PCM 块| G[游戏混音器]
+    classDef client fill:#3B82F6,stroke:#2563EB,color:#fff
+    classDef service fill:#10B981,stroke:#059669,color:#fff
+    classDef data fill:#8B5CF6,stroke:#7C3AED,color:#fff
+    classDef external fill:#F43F5E,stroke:#E11D48,color:#fff
+    class B,W client
+    class R,V,G service
+    class D data
+    class N external
 ```
 
 - **Rust 适配层（`src/hosts/game`）**：查找游戏映像与签名，注册独立电台、台名、轮盘行和方形台标，过滤已知的随机自动选台入口，检测玩家选择与混音器取音需求，按游戏暂停/加载状态冻结时间，并把 C++ 引擎产出的 PCM 通过波表播放器 hook 交给游戏混音。
@@ -35,22 +43,22 @@ VODKA ─ 加载 NetEaseRadio.dll ──> Rust 适配层 + C++ RadioEngine
 
 ## 仓库结构
 
-```text
-assets/            电台图标源文件（SVG、PNG、RGBA）
-docs/              使用、故障排查与开发文档及截图
-include/           游戏宿主与桌面端共享的 C++ 声明
-src/audio/         Media Foundation 解码、PCM 环形缓冲与测试音源
-src/core/          RadioEngine、播放队列、配置与电台策略
-src/hosts/desktop/ 桌面配置工具入口（NetEaseRadioWeb.exe）
-src/hosts/game/    Rust 游戏适配层与 Cargo 工程
-src/hosts/source/  游戏宿主 C++ 桥接（ner_start 等）
-src/netease/       网易云接口（WinHTTP、JSON）
-src/web/           本地 HTTP 服务与内嵌页面
-tests/             单元测试、离线集成测试与游戏混音夹具
-third_party/       nlohmann/json 与 qrcodegen
-build.ps1          构建桌面工具（-Test 运行相关测试）
-build-game.ps1     构建游戏 DLL（-Test 运行相关测试）
-```
+| 路径 | 作用 |
+| --- | --- |
+| `assets/` | 电台图标源文件（SVG、PNG、RGBA） |
+| `docs/` | 使用、故障排查与开发文档及截图 |
+| `include/` | 游戏宿主与桌面端共享的 C++ 声明 |
+| `src/audio/` | Media Foundation 解码、PCM 环形缓冲与测试音源 |
+| `src/core/` | RadioEngine、播放队列、配置与电台策略 |
+| `src/hosts/desktop/` | 桌面配置工具入口（NetEaseRadioWeb.exe） |
+| `src/hosts/game/` | Rust 游戏适配层与 Cargo 工程 |
+| `src/hosts/source/` | 游戏宿主 C++ 桥接（ner_start 等） |
+| `src/netease/` | 网易云接口（WinHTTP、JSON） |
+| `src/web/` | 本地 HTTP 服务与内嵌页面 |
+| `tests/` | 单元测试、离线集成测试与游戏混音夹具 |
+| `third_party/` | nlohmann/json 与 qrcodegen |
+| `build.ps1` | 构建桌面工具（`-Test` 运行相关测试） |
+| `build-game.ps1` | 构建游戏 DLL（`-Test` 运行相关测试） |
 
 ## 构建
 
@@ -130,22 +138,15 @@ build-game.ps1     构建游戏 DLL（-Test 运行相关测试）
 
 - 版本号唯一来源是 `src/hosts/game/Cargo.toml` 的 `[package] version`；`src/hosts/game/Cargo.lock` 保持同步。启动日志由 `env!("CARGO_PKG_VERSION")` 输出版本。
 - `CHANGELOG.md` 遵循 Keep a Changelog 中文格式：开发中的改动写入 `## [Unreleased]`，发布时使用 `## [x.y.z] - 日期`。tag 必须为 `v` 加版本号（例如 `v0.2.0`）。
-- `release.yml` 在 tag 推送时校验 tag、`Cargo.toml` 与 CHANGELOG 中第一个数字版本段一致，然后构建两个程序，按固定清单打包 `NetEaseRadio-<版本>-win64.zip`：
+- `release.yml` 在 tag 推送时校验 tag、`Cargo.toml` 与 CHANGELOG 中第一个数字版本段一致，然后构建两个程序，按固定清单打包 `NetEaseRadio-<版本>-win64.zip`，内容为：
 
-```text
-mods/NetEaseRadio.dll
-mods/NetEaseRadio/NetEaseRadioWeb.exe
-README.md
-README-en.md
-CHANGELOG.md
-LICENSE
-docs/usage.md
-docs/troubleshooting.md
-docs/development.md
-docs/images/radio-wheel.png
-docs/images/web-console.png
-SHA256SUMS.txt
-```
+  - `mods/NetEaseRadio.dll`
+  - `mods/NetEaseRadio/NetEaseRadioWeb.exe`
+  - `README.md`、`README-en.md`
+  - `CHANGELOG.md`、`LICENSE`
+  - `docs/usage.md`、`docs/troubleshooting.md`、`docs/development.md`
+  - `docs/images/radio-wheel.png`、`docs/images/web-console.png`
+  - `SHA256SUMS.txt`
 
 - 打包后从 CHANGELOG 对应版本段（到下一个二级标题为止）生成 Release 说明，创建草稿 Release；发布由维护者在 GitHub 上手动确认。`SHA256SUMS.txt` 由打包时计算，不包含它自身。
 - 发布前确认：`README.md` 与 `README-en.md` 结构一致、`check_docs.py` 通过、`LICENSE` 与第三方声明完整、工作树与历史中没有凭据或隐私信息。

@@ -14,26 +14,16 @@
 
 ## 安装
 
-发行包保留以下目录结构：
+发行包包含以下文件：
 
-```text
-mods/
-  NetEaseRadio.dll
-  NetEaseRadio/
-    NetEaseRadioWeb.exe
-docs/
-  usage.md
-  troubleshooting.md
-  development.md
-  images/
-    radio-wheel.png
-    web-console.png
-README.md
-README-en.md
-CHANGELOG.md
-LICENSE
-SHA256SUMS.txt
-```
+| 路径 | 内容 |
+| --- | --- |
+| `mods\NetEaseRadio.dll` | 游戏内电台模组 |
+| `mods\NetEaseRadio\NetEaseRadioWeb.exe` | 游戏外配置工具，同时位于默认数据目录 |
+| `docs\` | 使用、故障排查与开发文档；`docs\images\` 为 README 截图 |
+| `README.md`、`README-en.md` | 中英文说明 |
+| `CHANGELOG.md`、`LICENSE` | 版本记录与许可证 |
+| `SHA256SUMS.txt` | 文件校验值 |
 
 1. 退出游戏与所有旧版配置工具。
 2. 把 `mods\NetEaseRadio.dll` 复制到 VODKA 的 `mods` 文件夹（与 `vodka.exe` 同级）。
