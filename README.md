@@ -5,7 +5,7 @@
 
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE) [![CI](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml/badge.svg)](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml) [![最新 Release](https://img.shields.io/github/v/release/baobaolaodie/NetEase4GTA6?style=flat)](https://github.com/baobaolaodie/NetEase4GTA6/releases/latest) ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-blue?style=flat)
 
-在游戏外选歌，进游戏后用原版车载电台轮盘收听网易云音乐。适用于 Windows x64 上的 GTA VI 1.0.2.1 单人模式与 VODKA 0.9.1。
+在游戏外选歌，进游戏后用原版车载电台轮盘收听网易云音乐。适用于 Windows x64 上的 GTA VI 1.0.2.1 XBOX 与 VODKA 或者其他支持 mods 的启动器。
 
 ![GTA VI 电台轮盘中的网易云音乐台标、台名与当前曲目](docs/images/radio-wheel.png)
 <!-- readme-skill:end hero -->
@@ -23,8 +23,8 @@
 ## 运行要求
 
 - Windows x64。
-- GTA VI 1.0.2.1 单人模式。
-- VODKA 0.9.1。
+- GTA VI 1.0.2.1 XBOX。
+- VODKA 0.9.1 或者其他支持 mods 的启动器。
 - 可用的网易云音乐账号与网络连接。
 - 不需要 ViceHook 或 VISE。
 <!-- readme-skill:end requirements -->
@@ -34,7 +34,7 @@
 
 | 文件 | 位置 | 说明 |
 | --- | --- | --- |
-| `NetEaseRadio.dll` | VODKA 的 `mods\` 文件夹 | 游戏内电台模组 |
+| `NetEaseRadio.dll` | VODKA 或者其他启动器支持的 `mods\` 文件夹内 | 游戏内电台模组 |
 | `NetEaseRadioWeb.exe` | `mods\NetEaseRadio\` | 游戏外配置工具，同时是默认数据目录 |
 | `docs\`、`README.md`、`README-en.md`、`CHANGELOG.md`、`LICENSE` | 解压目录 | 文档、截图与许可 |
 | `SHA256SUMS.txt` | 解压目录 | 文件校验值 |
@@ -50,7 +50,7 @@ Get-FileHash -Algorithm SHA256 .\mods\NetEaseRadio.dll, .\mods\NetEaseRadio\NetE
 ## 快速开始
 
 1. 退出游戏与旧版配置工具。
-2. 从发行包中把 `mods\NetEaseRadio.dll` 复制到 VODKA 的 `mods` 文件夹（与 `vodka.exe` 同级），把 `mods\NetEaseRadio\NetEaseRadioWeb.exe` 复制到 `mods\NetEaseRadio\`。
+2. 从发行包中把 `mods\NetEaseRadio.dll` 复制到 VODKA 或者其他启动器支持的 `mods` 文件夹，把 `mods\NetEaseRadio\NetEaseRadioWeb.exe` 复制到 `mods\NetEaseRadio\`。
 3. 运行 `mods\NetEaseRadio\NetEaseRadioWeb.exe`，在打开的本地网页中扫码登录、选择歌单并保存设置。完成后在控制台窗口按 Ctrl+C 退出，再启动游戏。
 4. 进入游戏并上车，打开电台轮盘，手动选择「网易云音乐」（可按系统语言显示为「網易雲音樂」或 `NetEase Cloud Music`）。首次选择需要等待取音频地址、整曲下载与解码。
 <!-- readme-skill:end quick-start -->
@@ -95,7 +95,7 @@ Get-FileHash -Algorithm SHA256 .\mods\NetEaseRadio.dll, .\mods\NetEaseRadio\NetE
 flowchart LR
     B[浏览器] -->|本地网页| W[配置工具]
     W -->|保存设置与凭据| D[数据目录]
-    V[VODKA 与游戏] -->|加载 DLL| R[Rust 与 C++ 引擎]
+    V[启动器与游戏] -->|加载 DLL| R[Rust 与 C++ 引擎]
     D -->|读取配置与凭据| R
     R -->|获取音频地址并下载| N[网易云 API 与 CDN]
     N -->|音频地址与音频文件| R
@@ -111,7 +111,7 @@ flowchart LR
     class N external
 ```
 
-- 游戏通过 VODKA 加载 `NetEaseRadio.dll` 后注册一个独立电台，不会替换原版电台。
+- 游戏通过加载 `NetEaseRadio.dll` 后注册一个独立电台，不会替换原版电台。
 - 桌面工具与游戏共用 `mods\NetEaseRadio\` 数据目录，通过其中的配置、登录凭据与会话缓存协作；两者不能同时运行。
 - 选中电台后，游戏按混音器的取音需求驱动引擎：获取音频地址、把整曲下载到缓存、用 Media Foundation 解码为 48 kHz 立体声 PCM，再交给游戏混音。
 - 节目时间按混音器实际取用的 PCM 推进；离开电台时按设置处理时间，自然换曲前预取下一首。缓存只保留当前曲与预取曲，切到缓存之外的歌曲时需要重新下载。

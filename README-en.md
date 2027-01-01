@@ -5,7 +5,7 @@ English · [中文](README.md)
 
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE) [![CI](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml/badge.svg)](https://github.com/baobaolaodie/NetEase4GTA6/actions/workflows/ci.yml) [![Latest release](https://img.shields.io/github/v/release/baobaolaodie/NetEase4GTA6?style=flat)](https://github.com/baobaolaodie/NetEase4GTA6/releases/latest) ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-blue?style=flat)
 
-Pick songs before you get in the car, then listen to NetEase Cloud Music from the game's own radio wheel. For single-player GTA VI 1.0.2.1 with VODKA 0.9.1 on Windows x64.
+Pick songs before you get in the car, then listen to NetEase Cloud Music from the game's own radio wheel. For GTA VI 1.0.2.1 XBOX with VODKA or other mods-supporting launcher, on Windows x64.
 
 ![The NetEase Cloud Music station tile, name, and current track in the GTA VI radio wheel](docs/images/radio-wheel.png)
 <!-- readme-skill:end hero -->
@@ -23,8 +23,8 @@ Pick songs before you get in the car, then listen to NetEase Cloud Music from th
 ## Requirements
 
 - Windows x64.
-- Single-player GTA VI 1.0.2.1.
-- VODKA 0.9.1.
+- GTA VI 1.0.2.1 XBOX.
+- VODKA or other mods-supporting launcher.
 - A NetEase Cloud Music account and an internet connection.
 - ViceHook and VISE are not required.
 <!-- readme-skill:end requirements -->
@@ -34,7 +34,7 @@ Pick songs before you get in the car, then listen to NetEase Cloud Music from th
 
 | File | Location | Purpose |
 | --- | --- | --- |
-| `NetEaseRadio.dll` | VODKA `mods\` folder | In-game radio mod |
+| `NetEaseRadio.dll` | VODKA or other mods-supporting launcher's `mods\` folder inside | In-game radio mod |
 | `NetEaseRadioWeb.exe` | `mods\NetEaseRadio\` | Out-of-game setup tool and default data directory |
 | `docs\`, `README.md`, `README-en.md`, `CHANGELOG.md`, `LICENSE` | Extracted package root | Documentation, screenshots, and license |
 | `SHA256SUMS.txt` | Extracted package root | File checksums |
@@ -50,7 +50,7 @@ Get-FileHash -Algorithm SHA256 .\mods\NetEaseRadio.dll, .\mods\NetEaseRadio\NetE
 ## Quick start
 
 1. Exit the game and any older setup tool.
-2. From the release package, copy `mods\NetEaseRadio.dll` into VODKA's `mods` folder (next to `vodka.exe`), and copy `mods\NetEaseRadio\NetEaseRadioWeb.exe` into `mods\NetEaseRadio\`.
+2. From the release package, copy `mods\NetEaseRadio.dll` into VODKA or other mods-supporting launcher's `mods` folder, and copy `mods\NetEaseRadio\NetEaseRadioWeb.exe` into `mods\NetEaseRadio\`.
 3. Run `mods\NetEaseRadio\NetEaseRadioWeb.exe`, sign in by scanning the QR code on the local page that opens, choose a playlist, and save your settings. Press Ctrl+C in the console window to exit when done, then start the game.
 4. Get in a car in the game, open the radio wheel, and manually select "NetEase Cloud Music" (the name follows your system language and may appear as "网易云音乐" or "網易雲音樂"). The first selection waits for the audio URL lookup, whole-track download, and decoding.
 <!-- readme-skill:end quick-start -->
@@ -95,7 +95,7 @@ The diagram below summarizes the main data flow: the setup tool provides setting
 flowchart LR
     B[Browser] -->|local web page| W[Setup tool]
     W -->|save settings and credentials| D[Data directory]
-    V[VODKA and game] -->|load the DLL| R[Rust and C++ engine]
+    V[Mods-supporting launcher] -->|load the DLL| R[Rust and C++ engine]
     D -->|read settings and credentials| R
     R -->|fetch audio URL and download| N[NetEase API and CDN]
     N -->|audio URL and audio file| R
@@ -111,7 +111,7 @@ flowchart LR
     class N external
 ```
 
-- When VODKA loads `NetEaseRadio.dll`, the mod registers its own station without replacing any native station.
+- When the game loads the `NetEaseRadio.dll`, the mod registers its own station without replacing any native station.
 - The setup tool and the game share the `mods\NetEaseRadio\` data directory for configuration, login credentials, and session cache; they cannot run at the same time.
 - After you select the station, the game's mixer demand drives the engine: it fetches the audio URL, downloads the whole track into the cache, decodes it with Media Foundation into 48 kHz stereo PCM, and supplies it to the game mixer.
 - Program time advances with the PCM frames the mixer actually consumes; when you leave the station, time is handled according to your setting, and the next track is prefetched before a natural transition. Only the current and prefetched tracks are cached, so switching to tracks outside the cache downloads them again.
